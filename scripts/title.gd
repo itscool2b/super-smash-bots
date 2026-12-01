@@ -12,10 +12,20 @@ var rects: Array[Rect2] = []
 var backdrop: Backdrop
 var shake := 0.0
 var slammed := false
+var lineup: Array[Puppet] = []
+var beat_t := 5.0
+var beat_rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	backdrop = UiUtil.add_backdrop(self)
+	for i in FighterData.ORDER.size():
+		var p := Puppet.make(FighterData.ORDER[i], {"auto": true, "ink_scale": 0.8, "feather": 0.7, "seed": i * 7})
+		p.set_rim(Color(0.75, 0.85, 1.0), Vector2(1, -0.4), 0.8)
+		p.visible = false
+		add_child(p)
+		lineup.append(p)
+	beat_rng.seed = 7
 	if Game.autoshot.contains(":controls"):
 		page = "controls"
 		t = 3.0
@@ -34,6 +44,7 @@ func _process(delta: float) -> void:
 		shake = 12.0
 		Game.play("boom", 1.3, -6.0)
 	shake = maxf(0.0, shake - delta * 40.0)
+	_place_lineup(delta)
 	for i in sel_anim.size():
 		sel_anim[i] = lerpf(sel_anim[i], 1.0 if (page == "menu" and sel == i) else 0.0, 1.0 - exp(-delta * 16.0))
 	match page:
@@ -90,6 +101,41 @@ func _unhandled_input(event: InputEvent) -> void:
 					if rects[i].has_point(event.position):
 						sel = i
 						_activate(i)
+
+
+## The five mascots drop onto the floor one by one, land with a squash, then idle; every few
+## seconds one of them does its intro or victory beat.
+func _place_lineup(delta: float) -> void:
+	var vs := get_viewport_rect().size
+	var floor_y := vs.y * 0.66
+	var n := lineup.size()
+	var spacing := minf(210.0, vs.x / (n + 0.4))
+	beat_t -= delta
+	if beat_t <= 0.0 and t > 2.0:
+		beat_t = beat_rng.randf_range(2.5, 4.5)
+		var who := lineup[beat_rng.randi() % n]
+		who.play_then("victory" if beat_rng.randf() < 0.5 else "intro", "idle")
+	for i in n:
+		var p := lineup[i]
+		p.visible = page != "controls" and t - 0.75 - i * 0.1 >= 0.0
+		var drop_t := t - 0.75 - i * 0.1
+		var x := vs.x * 0.5 + (i - (n - 1) * 0.5) * spacing
+		var fall := clampf(drop_t / 0.28, 0.0, 1.0)
+		var sq := Vector2(0.88, 1.14)
+		if fall >= 1.0:
+			var since := drop_t - 0.28
+			var amp := exp(-since * 6.0) * cos(since * 20.0)
+			sq = Vector2(1.0 + 0.26 * amp, 1.0 - 0.26 * amp)
+			if since < 0.4 and p.face != "happy":
+				p.set_face("happy")
+				p.auto_face = false
+			elif since >= 0.4 and not p.auto_face:
+				p.auto_face = true
+				p.set_face("idle")
+		var h := (118.0 if FighterData.ORDER[i] != "claude" else 88.0) / p.height
+		p.scale = sq * h
+		p.position = Vector2(x, floor_y - 260.0 * (1.0 - fall * fall))
+		p.set_facing(1 if x < vs.x * 0.5 else -1)
 
 
 func _draw() -> void:
@@ -161,21 +207,6 @@ func _draw_stage(vs: Vector2) -> void:
 		UiUtil.spotlight(self, Vector2(x, floor_y - 300), Vector2(x, floor_y + 10), 30, 170, Color(acc, 0.1 * fk))
 		FighterArt.ellipse(self, Vector2(x, floor_y + 4), 62, 10, Color(0, 0, 0, 0.55), 28)
 		FighterArt.ellipse(self, Vector2(x, floor_y + 2), 50, 7, Color(acc, 0.22), 28)
-		var fall := clampf(drop_t / 0.28, 0.0, 1.0)
-		var y_off := -260.0 * (1.0 - fall * fall)
-		var sq := Vector2.ONE
-		var face := "blink" if fmod(t + i * 0.7, 3.4) < 0.12 else "idle"
-		if fall >= 1.0:
-			var since := drop_t - 0.28
-			var amp := exp(-since * 6.0) * cos(since * 20.0)
-			sq = Vector2(1.0 + 0.28 * amp, 1.0 - 0.28 * amp)
-			if since < 0.35:
-				face = "happy"
-			sq *= Vector2(1.0 + 0.02 * sin(t * 3.0 + i), 1.0 - 0.025 * sin(t * 3.0 + i))
-		else:
-			sq = Vector2(0.88, 1.14)
-		var h := 112.0 if id != "claude" else 84.0
-		Mascot.draw(self, id, Vector2(x, floor_y + y_off), h, {"t": t + i, "face": face, "sq": sq, "facing": 1 if x < vs.x * 0.5 else -1})
 		UiUtil.label_c(self, Vector2(x, floor_y + 34), String(FighterData.get_data(id).name), Color(1, 1, 1, 0.55 * clampf(drop_t * 3.0, 0, 1)), 11)
 
 
