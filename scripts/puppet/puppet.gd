@@ -107,8 +107,10 @@ var _pending := ""
 func _ready() -> void:
 	if _pending != "":
 		var c := _pending
+		var th := _then
 		_pending = ""
 		play(c, true)
+		_then = th
 
 
 # ================================================================ builder API (used by PuppetDesigns)
@@ -318,6 +320,7 @@ func has_clip(n: String) -> bool:
 
 ## Switches clip. Locomotion pairs listed in BLENDS cross-fade; everything else cuts.
 func play(n: String, restart := false) -> void:
+	_then = ""
 	if not is_inside_tree():
 		_pending = n
 		return
@@ -338,11 +341,24 @@ func play(n: String, restart := false) -> void:
 	_apply(0.0)
 
 
+var _then := ""
+
+
+## Plays clip `a`, then `b` once `a` has finished (menus: intro -> idle, victory -> hold).
+func play_then(a: String, b: String) -> void:
+	play(a, true)
+	_then = b
+
+
 ## Advances the current clip by dt seconds (0 = frozen, e.g. hit-lag) and re-applies the
 ## procedural layer.
 func step(dt: float) -> void:
 	if not is_inside_tree():
 		return
+	if _then != "" and _pending == "" and playback.get_current_play_position() >= playback.get_current_length() - 0.001:
+		var nxt := _then
+		_then = ""
+		play(nxt, true)
 	if dt > 0.0:
 		tree.advance(dt)
 		_capture()

@@ -17,6 +17,22 @@ var chip_rects: Dictionary = {}
 var go_rect := Rect2()
 var backdrop: Backdrop
 var leaving := false
+# live puppets: one big hero per mascot (only the hovered one is shown), one per roster card,
+# and small ones for the opponents bar; an overlay keeps the P1 token and READY banner on top
+var heroes: Dictionary = {}
+var tiles: Array[Puppet] = []
+var foes: Dictionary = {}
+var overlay: Node2D
+var sparkles: CPUParticles2D
+var hero_slide := 0.0
+var shown_hero := ""
+
+
+class Overlay extends Node2D:
+	var cs: Node2D
+
+	func _draw() -> void:
+		cs.draw_overlay(self)
 
 
 func _ready() -> void:
@@ -29,6 +45,107 @@ func _ready() -> void:
 			locked = true
 			lock_t = 2.0
 	token_pos = _card_rect(cursor).position
+	_build_puppets()
+
+
+func _build_puppets() -> void:
+	sparkles = CPUParticles2D.new()
+	sparkles.amount = 26
+	sparkles.lifetime = 2.4
+	sparkles.preprocess = 2.4
+	sparkles.texture = load("res://assets/fx/twinkle.png")
+	sparkles.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	sparkles.emission_rect_extents = Vector2(170, 30)
+	sparkles.direction = Vector2.UP
+	sparkles.spread = 18.0
+	sparkles.gravity = Vector2.ZERO
+	sparkles.initial_velocity_min = 40.0
+	sparkles.initial_velocity_max = 110.0
+	sparkles.scale_amount_min = 0.15
+	sparkles.scale_amount_max = 0.45
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.2, Color(1, 1, 1, 0.9))
+	sparkles.color_ramp = g
+	var am := CanvasItemMaterial.new()
+	am.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	sparkles.material = am
+	add_child(sparkles)
+	for i in FighterData.ORDER.size():
+		var id: String = FighterData.ORDER[i]
+		var tp := Puppet.make(id, {"auto": true, "ink_scale": 0.85, "feather": 0.8, "seed": i + 10})
+		add_child(tp)
+		tp.set_rim(Color(0.75, 0.88, 1.0), Vector2(1, -0.4), 0.7)
+		tiles.append(tp)
+		var fp := Puppet.make(id, {"auto": true, "ink_scale": 0.9, "feather": 1.0, "seed": i + 20})
+		add_child(fp)
+		fp.set_rim(Color(0.75, 0.88, 1.0), Vector2(1, -0.4), 0.6)
+		foes[id] = fp
+	overlay = Overlay.new()
+	overlay.cs = self
+	overlay.z_index = 10
+	add_child(overlay)
+
+
+func _hero(id: String) -> Puppet:
+	if not heroes.has(id):
+		var hp := Puppet.make(id, {"auto": true, "ink_scale": 0.7, "feather": 0.45, "seed": 3})
+		hp.set_rim(Brand.accent(id).lerp(Color.WHITE, 0.45), Vector2(1, -0.4), 0.9)
+		add_child(hp)
+		move_child(hp, sparkles.get_index() + 1)
+		heroes[id] = hp
+	return heroes[id]
+
+
+## Keeps every puppet placed on its card / pedestal and reacting to the cursor.
+func _place_puppets() -> void:
+	var vs := Vector2(get_viewport_rect().size.x, 720.0)
+	var id: String = FighterData.ORDER[cursor]
+	var r := Rect2(24, 84, vs.x * 0.5 + 24, 476)
+	var foot := Vector2(r.position.x + r.size.x * 0.5, r.end.y - 128)
+	sparkles.position = foot + Vector2(0, -30)
+	sparkles.color = Brand.accent(id).lerp(Color.WHITE, 0.3)
+	if shown_hero != id:
+		if heroes.has(shown_hero):
+			heroes[shown_hero].visible = false
+		shown_hero = id
+		hero_slide = 1.0
+		var hp := _hero(id)
+		hp.visible = true
+		hp.play_then("intro", "idle")
+	var h := _hero(id)
+	var target_h := 236.0 if id != "claude" else 176.0
+	var sc := target_h / h.height
+	h.scale = Vector2(sc, sc)
+	h.position = foot + Vector2(-hero_slide * 140.0, 0)
+	h.set_fade(1.0 - hero_slide * 0.8)
+	if locked:
+		h.set_face("happy")
+		h.auto_face = false
+	else:
+		h.auto_face = true
+		h.set_face("attack" if swap_t < 0.45 else "idle")
+	for i in tiles.size():
+		var tp := tiles[i]
+		var base := _card_rect(i)
+		var l := lift[i]
+		var tid: String = FighterData.ORDER[i]
+		var mh := (92.0 if tid != "claude" else 64.0) * (1.0 + 0.06 * l)
+		tp.scale = Vector2.ONE * mh / tp.height
+		tp.position = base.position + Vector2(base.size.x * 0.5, base.size.y - 34 - 6 * l)
+		var want := "happy" if (locked and i == cursor) else "idle"
+		if tp.face != want and not (want == "idle" and tp.face == "blink"):
+			tp.set_face(want)
+	var x := 24.0 + 20.0
+	for fid: String in FighterData.ORDER:
+		var fp: Puppet = foes[fid]
+		fp.visible = fid != id
+		if fid == id:
+			continue
+		fp.scale = Vector2.ONE * (40.0 if fid != "claude" else 30.0) / fp.height
+		fp.position = Vector2(x + 28, 578 + 40 + 50)
+		x += 180.0
 
 
 func _card_rect(i: int) -> Rect2:
@@ -48,6 +165,9 @@ func _process(delta: float) -> void:
 	token_pos = token_pos.lerp(_card_rect(cursor).position + Vector2(-8, -8), 1.0 - exp(-delta * 18.0))
 	for i in lift.size():
 		lift[i] = lerpf(lift[i], 1.0 if i == cursor else 0.0, 1.0 - exp(-delta * 14.0))
+	hero_slide = maxf(0.0, hero_slide - delta * 4.5)
+	_place_puppets()
+	overlay.queue_redraw()
 	if leaving:
 		queue_redraw()
 		return
@@ -101,6 +221,7 @@ func _move_cursor(i: int) -> void:
 		cursor = i
 		swap_t = 0.0
 		Game.play("select")
+		tiles[i].play_then("airjump", "idle")
 
 
 func _change(which: int, d: int) -> void:
@@ -115,6 +236,7 @@ func _lock() -> void:
 	locked = true
 	lock_t = 0.0
 	swap_t = 0.0
+	_hero(FighterData.ORDER[cursor]).play("victory", true)
 	Game.player_fighter = FighterData.ORDER[cursor]
 	Game.play("confirm")
 	Game.play("boom", 1.6, -10.0)
@@ -176,8 +298,16 @@ func _draw() -> void:
 	_draw_roster()
 	_draw_moves(Rect2(vs.x * 0.5 + 64, 412, vs.x * 0.5 - 92, 150), id, acc)
 	_draw_bottom(vs, id)
+
+
+## Drawn above the puppets: the P1 token and the READY banner.
+func draw_overlay(ci: CanvasItem) -> void:
+	var tp := token_pos + Vector2(0, sin(t * 5.0) * 2.0)
+	UiUtil.shadow(ci, Rect2(tp - Vector2(22, 14), Vector2(44, 28)), 14, 0.6, Vector2(0, 4))
+	UiUtil.rrect(ci, Rect2(tp - Vector2(22, 14), Vector2(44, 28)), 14, UiUtil.P1_COLOR)
+	UiUtil.text_c(ci, tp + Vector2(0, 1), "P1", 18, Color.WHITE, 0, UiUtil.display())
 	if locked:
-		_draw_ready(vs)
+		_draw_ready(ci, Vector2(get_viewport_rect().size.x, 720.0))
 
 
 func _draw_header(vs: Vector2) -> void:
@@ -219,23 +349,6 @@ func _draw_hero(r: Rect2, id: String, acc: Color) -> void:
 	UiUtil.spotlight(self, Vector2(foot.x, r.position.y + 4), foot + Vector2(0, 30), 90, 380, Color(acc, 0.13))
 	UiUtil.glow(self, foot + Vector2(0, -120), 230, Color(acc, 0.12), 6)
 	UiUtil.pedestal(self, foot + Vector2(0, 6), 150, 26, acc)
-	# the mascot: hops in on change, breathes, blinks; happy when locked in
-	var k := swap_t
-	var hop := maxf(0.0, sin(clampf(k / 0.32, 0.0, 1.0) * PI)) * 40.0
-	var sq := Vector2(1.0 + 0.02 * sin(t * 3.0), 1.0 - 0.025 * sin(t * 3.0))
-	if k < 0.32:
-		sq = Vector2(0.9, 1.12)
-	elif k < 1.2:
-		var since := k - 0.32
-		var amp := exp(-since * 6.0) * cos(since * 20.0)
-		sq = Vector2(1.0 + 0.24 * amp, 1.0 - 0.24 * amp)
-	var face := "blink" if fmod(t, 3.3) < 0.12 else "idle"
-	if locked:
-		face = "happy"
-	elif k < 0.5:
-		face = "attack"
-	var h := 250.0 if id != "claude" else 176.0
-	Mascot.draw(self, id, foot + Vector2(0, -hop), h, {"t": t, "face": face, "sq": sq, "facing": 1, "walk": t * 6.0 if k < 0.32 else 0.0})
 	# name block
 	var nb := Vector2(r.position.x + 32, r.end.y - 72)
 	UiUtil.text_l(self, nb, String(d.name).to_upper(), 50, UiUtil.TEXT, -1, UiUtil.display())
@@ -263,23 +376,12 @@ func _draw_roster() -> void:
 		UiUtil.shadow(self, r, 16, 0.8 + 0.6 * l)
 		UiUtil.rrect_grad(self, r, 16, cols[0].lerp(acc, 0.12 * l), cols[1])
 		UiUtil.glow(self, r.get_center() + Vector2(0, 8), 70 + 20 * l, Color(acc, 0.1 + 0.16 * l))
-		var mh := (96.0 if id != "claude" else 66.0) * (1.0 + 0.06 * l)
-		var face := "idle"
-		if i == cursor:
-			face = "happy" if locked else ("blink" if fmod(t + 1.0, 3.3) < 0.12 else "idle")
-		elif fmod(t + i * 0.8, 4.1) < 0.12:
-			face = "blink"
-		Mascot.draw(self, id, r.position + Vector2(r.size.x * 0.5, r.size.y - 34), mh, {"t": t + i, "face": face, "sq": Vector2(1.0 + 0.015 * sin(t * 3.0 + i), 1.0 - 0.02 * sin(t * 3.0 + i))})
+		FighterArt.ellipse(self, r.position + Vector2(r.size.x * 0.5, r.size.y - 33), 34, 5, Color(0, 0, 0, 0.35))
 		UiUtil.rrect_grad(self, Rect2(r.position.x, r.end.y - 30, r.size.x, 30), 0, Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.55))
 		UiUtil.text_c(self, Vector2(r.get_center().x, r.end.y - 14), String(FighterData.get_data(id).name).to_upper(), 20, UiUtil.TEXT, 0, UiUtil.display())
 		var hot := i == cursor
 		var oc := UiUtil.GOLD if (hot and locked) else (UiUtil.P1_COLOR if hot else Color(1, 1, 1, 0.08))
 		UiUtil.rrect_stroke(self, r, 16, oc, 3.0 if hot else 1.0)
-	# P1 token
-	var tp := token_pos + Vector2(0, sin(t * 5.0) * 2.0)
-	UiUtil.shadow(self, Rect2(tp - Vector2(22, 14), Vector2(44, 28)), 14, 0.6, Vector2(0, 4))
-	UiUtil.rrect(self, Rect2(tp - Vector2(22, 14), Vector2(44, 28)), 14, UiUtil.P1_COLOR)
-	UiUtil.text_c(self, tp + Vector2(0, 1), "P1", 18, Color.WHITE, 0, UiUtil.display())
 
 
 func _draw_moves(r: Rect2, id: String, acc: Color) -> void:
@@ -309,9 +411,8 @@ func _draw_bottom(vs: Vector2, pid: String) -> void:
 		var r := Rect2(x, bar.position.y + 40, 170, 56)
 		UiUtil.rrect(self, r, 14, Color(1, 1, 1, 0.04))
 		var bc := r.position + Vector2(28, 28)
-		draw_circle(bc, 22, Brand.icon_bg(id))
-		draw_arc(bc, 22, 0, TAU, 32, Color(Brand.accent(id), 0.7), 2.0, true)
-		Brand.draw_icon(self, id, bc + Vector2(0, 1), 32)
+		draw_circle(bc, 24, Brand.icon_bg(id))
+		draw_arc(bc, 24, 0, TAU, 32, Color(Brand.accent(id), 0.7), 2.0, true)
 		UiUtil.text_l(self, r.position + Vector2(58, 27), String(FighterData.get_data(id).name).to_upper(), 19, UiUtil.TEXT, -1, UiUtil.display())
 		UiUtil.label(self, r.position + Vector2(58, 44), "CPU  LV %d" % (Game.cpu_level + 1), UiUtil.DIM, 10)
 		x += 180
@@ -321,11 +422,11 @@ func _draw_bottom(vs: Vector2, pid: String) -> void:
 	UiUtil.label_c(self, Vector2(go_rect.get_center().x, go_rect.end.y + 12), "Enter to continue" if locked else "Enter to lock in", UiUtil.DIM, 10)
 
 
-func _draw_ready(vs: Vector2) -> void:
+func _draw_ready(ci: CanvasItem, vs: Vector2) -> void:
 	var k := UiUtil.ease_out(lock_t / 0.35)
 	var y := 336.0
-	draw_set_transform(Vector2((1.0 - k) * -vs.x, 0), 0.0, Vector2.ONE)
-	UiUtil.banner(self, y, 96, vs.x, t, Color("c81e32"), UiUtil.GOLD)
+	ci.draw_set_transform(Vector2((1.0 - k) * -vs.x, 0), 0.0, Vector2.ONE)
+	UiUtil.banner(ci, y, 96, vs.x, t, Color("c81e32"), UiUtil.GOLD)
 	var pulse := 1.0 + 0.025 * sin(t * 7.0)
-	UiUtil.text_c(self, Vector2(vs.x * 0.5, y + 2), "READY TO FIGHT!", int(64 * pulse), Color.WHITE, 0, UiUtil.display(), Color.BLACK, 4)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	UiUtil.text_c(ci, Vector2(vs.x * 0.5, y + 2), "READY TO FIGHT!", int(64 * pulse), Color.WHITE, 0, UiUtil.display(), Color.BLACK, 4)
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
