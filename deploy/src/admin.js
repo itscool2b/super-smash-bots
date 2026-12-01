@@ -1,7 +1,9 @@
 // /admin: login form -> HTTP-only signed session cookie -> analytics dashboard.
 // Secrets (set with `wrangler secret put`, never in the repo):
 //   ADMIN_PASSWORD_HASH  pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>
+//                        Fallback hash if D1 admin_config.password_hash is unset.
 //   SESSION_SECRET       random string used to HMAC-sign session cookies
+//   ADMIN_SETUP_TOKEN    single-use token for GET/POST /admin/setup?token=...
 import { now, sha256, stats } from "./analytics.js";
 
 const COOKIE = "ssb_admin";
@@ -20,8 +22,10 @@ function safeEqual(a, b) {
   return crypto.subtle.timingSafeEqual(x, y);
 }
 
-async function checkPassword(env, password) {
-  const [alg, iter, salt, hash] = String(env.ADMIN_PASSWORD_HASH || "").split("$");
+const PBKDF2_ITERS = 100000;
+
+async function verifyPbkdf2(password, stored) {
+  const [alg, iter, salt, hash] = String(stored || "").split("$");
   if (alg !== "pbkdf2-sha256" || !hash) return false;
   const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
@@ -30,6 +34,34 @@ async function checkPassword(env, password) {
     256
   );
   return safeEqual(b64(bits), hash);
+}
+
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERS },
+    key,
+    256
+  );
+  return `pbkdf2-sha256$${PBKDF2_ITERS}$${b64(salt)}$${b64(bits)}`;
+}
+
+async function checkPassword(env, password) {
+  const row = await env.DB.prepare("SELECT v FROM admin_config WHERE k = ?").bind("password_hash").first();
+  if (row && row.v) return verifyPbkdf2(password, row.v);
+  return verifyPbkdf2(password, env.ADMIN_PASSWORD_HASH);
+}
+
+async function setupUsed(env) {
+  const row = await env.DB.prepare("SELECT v FROM admin_config WHERE k = ?").bind("setup_used").first();
+  return !!(row && row.v === "1");
+}
+
+function tokenOk(env, token) {
+  const expected = String(env.ADMIN_SETUP_TOKEN || "");
+  const got = String(token || "").trim();
+  return !!(expected && got && safeEqual(got, expected));
 }
 
 async function hmac(env, msg) {
@@ -71,6 +103,7 @@ export async function handleAdmin(env, request) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/admin";
 
+  if (path === "/admin/setup") return setup(env, request, url);
   if (path === "/admin/login" && request.method === "POST") return login(env, request);
   if (path === "/admin/logout" && request.method === "POST") {
     return new Response(null, {
@@ -116,6 +149,82 @@ async function login(env, request) {
       ...SEC_HEADERS,
     },
   });
+}
+
+async function setupLimit(env, request, recordFail) {
+  const ip = request.headers.get("CF-Connecting-IP") || "?";
+  if (env.LOGIN_LIMIT) {
+    const { success } = await env.LOGIN_LIMIT.limit({ key: `setup:${ip}` });
+    if (!success) return { blocked: true, retry: 60 };
+  }
+  const ipkey = (await sha256(`setup|${ip}`)).slice(0, 24);
+  const t = now();
+  const fails = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_fail WHERE ipkey = ? AND ts > ?").bind(ipkey, t - 900).first();
+  if (fails.n >= MAX_FAILS) return { blocked: true, retry: 900 };
+  if (recordFail) await env.DB.prepare("INSERT INTO login_fail(ipkey, ts) VALUES (?, ?)").bind(ipkey, t).run();
+  return { blocked: false, ipkey };
+}
+
+async function setup(env, request, url) {
+  if (request.method !== "GET" && request.method !== "POST") {
+    return html("Method Not Allowed", 405, { Allow: "GET, POST" });
+  }
+  const limited = await setupLimit(env, request, false);
+  if (limited.blocked) {
+    return html(setupPage("", "Too many attempts. Wait and try again."), 429, { "Retry-After": String(limited.retry) });
+  }
+
+  const token = url.searchParams.get("token") || "";
+  if (!tokenOk(env, token) || (await setupUsed(env))) {
+    await setupLimit(env, request, true);
+    return html("Forbidden", 403);
+  }
+
+  if (request.method === "GET") return html(setupPage(token));
+
+  const form = await request.formData().catch(() => null);
+  const pass = String((form && form.get("password")) || "");
+  const confirm = String((form && form.get("confirm")) || "");
+  if (pass.length < 20 || pass.length >= 256) return html(setupPage(token, "Password must be at least 20 characters."), 400);
+  if (pass !== confirm) return html(setupPage(token, "Passwords do not match."), 400);
+
+  // Recheck just before consuming the token, in case it was used mid-request.
+  if (await setupUsed(env) || !tokenOk(env, token)) return html("Forbidden", 403);
+
+  const hash = await hashPassword(pass);
+  try {
+    // INSERT setup_used first; a second request hits the primary key and the batch rolls back.
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO admin_config(k, v) VALUES ('setup_used', '1')"),
+      env.DB.prepare("INSERT INTO admin_config(k, v) VALUES ('password_hash', ?)").bind(hash),
+    ]);
+  } catch {
+    return html("Forbidden", 403);
+  }
+  return html(setupDonePage());
+}
+
+function setupPage(token, msg = "") {
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const action = `/admin/setup?token=${encodeURIComponent(token)}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive"><title>Set admin password · Super Smash Bots</title><style>${STYLE}
+.wrap{min-height:100vh;display:grid;place-items:center;padding:20px}form{width:min(360px,100%);display:grid;gap:12px}label{display:grid;gap:6px;color:var(--dim);font-size:12px}.err{color:var(--accent2);min-height:1.2em}</style></head>
+<body><div class="wrap"><form class="card" method="post" action="${esc(action)}" autocomplete="on">
+<h1>SUPER SMASH <b>BOTS</b></h1><div style="color:var(--dim)">Set a new admin password. This link works once.</div>
+<label>Username<input name="username" value="admin" autocomplete="username" required></label>
+<label>New password<input name="password" type="password" autocomplete="new-password" required minlength="20"></label>
+<label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required minlength="20"></label>
+<div class="err">${esc(msg)}</div><button type="submit">Save password</button></form></div></body></html>`;
+}
+
+function setupDonePage() {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive"><title>Admin password set · Super Smash Bots</title><style>${STYLE}
+.wrap{min-height:100vh;display:grid;place-items:center;padding:20px}.card{width:min(360px,100%);display:grid;gap:12px}a{color:var(--accent)}</style></head>
+<body><div class="wrap"><div class="card"><h1>SUPER SMASH <b>BOTS</b></h1>
+<div>Admin password saved. This setup link will not work again.</div>
+<div><a href="/admin">Sign in</a></div></div></div></body></html>`;
 }
 
 const STYLE = `

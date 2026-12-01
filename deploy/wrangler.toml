@@ -50,4 +50,4 @@ simple = { limit = 60, period = 60 }
 [triggers]
 crons = ["30 5 * * *"]
 
-# Secrets (wrangler secret put, never committed): ADMIN_PASSWORD_HASH, SESSION_SECRET.
+# Secrets (wrangler secret put, never committed): ADMIN_PASSWORD_HASH, SESSION_SECRET, ADMIN_SETUP_TOKEN.

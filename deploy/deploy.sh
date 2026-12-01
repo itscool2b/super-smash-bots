@@ -32,3 +32,4 @@ $W deploy -c wrangler.deploy.toml
 # First time only, set the admin secrets (see README):
 #   $W secret put ADMIN_PASSWORD_HASH -c wrangler.deploy.toml
 #   $W secret put SESSION_SECRET -c wrangler.deploy.toml
+#   $W secret put ADMIN_SETUP_TOKEN -c wrangler.deploy.toml
