@@ -605,11 +605,11 @@ static func _girl(p: Puppet, data: Dictionary) -> Dictionary:
 	sp.revive = {"len": 40, "loop": true, "keys": [K(0, merge(cute, {"head": [-4]})), K(20, merge(cute, {"head": [4], "hips": [0, 0, -1]}))]}
 	sp.intro = {"len": 48, "keys": [K(0, merge(merge({"hips": [0, 0, -46], "wing_f": [-40], "wing_b": [-40]}, legs.call(-10, 20, 10, 30)), arms.call(-150, -10, -130, -10)), 0.6),
 		K(10, merge({"hips": [0, 0, 4], "torso": [8]}, legs.call(-25, 50, 20, 50)), 0.6), K(16, merge(merge({"head": [-14], "lock_f": [-30]}, legs.call(-6, 10, 6, 10)), arms.call(-20, -40, 10, -20))),
-		K(24, merge({"head": [10]}, arms.call(-150, -40, 10, -10))), K(34, merge({"head": [2]}, arms.call(-40, -100, 10, -20))), K(48, {})]}
+		K(24, merge({"head": [10]}, arms.call(-98, -78, 10, -10))), K(34, merge({"head": [2]}, arms.call(-40, -100, 10, -20))), K(48, {})]}
 	sp.victory = {"len": 90, "keys": [K(0, {}), K(10, merge(merge({"hips": [0, 0, 3]}, legs.call(-20, 40, 20, 40)), arms.call(-60, -40, -40, -40))),
 		K(18, merge({"hips": [0, 0, -14]}, arms.call(-170, -10, -160, -10))), K(28, merge({"hips": [0, 0, 2]}, legs.call(-10, 20, 10, 20))),
-		K(40, merge(merge({"head": [6], "torso": [-4]}, legs.call(-4, 6, 12, 10)), arms.call(-150, -40, 25, -60))),
-		K(90, merge(merge({"head": [6], "torso": [-4]}, legs.call(-4, 6, 12, 10)), arms.call(-150, -40, 25, -60)))]}
+		K(40, merge(merge({"head": [6], "torso": [-4]}, legs.call(-4, 6, 12, 10)), arms.call(-98, -78, 25, -60))),
+		K(90, merge(merge({"head": [6], "torso": [-4]}, legs.call(-4, 6, 12, 10)), arms.call(-98, -78, 25, -60)))]}
 	sp.clap = {"len": 32, "loop": true, "keys": [K(0, arms.call(-50, -60, -30, -70)), K(6, arms.call(-62, -70, -46, -82), 0.4), K(16, arms.call(-50, -60, -30, -70)), K(22, arms.call(-62, -70, -46, -82), 0.4)]}
 	var mv: Dictionary = data.moves
 	var hp := func(m: Dictionary) -> Vector2:

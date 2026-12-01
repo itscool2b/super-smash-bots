@@ -10,6 +10,8 @@ var rects: Array[Rect2] = []
 var backdrop: Backdrop
 var res: Dictionary
 var confetti: Array = []
+var winner_p: Puppet
+var row_p: Array[Puppet] = []
 
 
 func _ready() -> void:
@@ -36,6 +38,22 @@ func _ready() -> void:
 		confetti.append({"p": Vector2(randf() * 1400, randf_range(-700, 650)), "v": Vector2(randf_range(-40, 40), randf_range(80, 200)),
 			"r": randf() * TAU, "w": randf_range(-6, 6), "c": [acc, UiUtil.GOLD, Color.WHITE, UiUtil.RED][i % 4], "s": randf_range(0.7, 1.3)})
 	Game.play("go", 0.9)
+	# the winner holds a victory pose; everyone else applauds from their placement card
+	var rows: Array = res.rows
+	winner_p = Puppet.make(rows[0].id, {"auto": true, "ink_scale": 0.7, "feather": 0.45, "seed": 1})
+	winner_p.set_rim(Brand.accent(rows[0].id).lerp(Color.WHITE, 0.5), Vector2(1, -0.4), 0.9)
+	winner_p.auto_face = false
+	add_child(winner_p)
+	winner_p.play("victory", true)
+	winner_p.set_face("happy")
+	for i in rows.size():
+		var rp := Puppet.make(rows[i].id, {"auto": true, "ink_scale": 0.9, "feather": 0.9, "seed": i + 3})
+		rp.set_rim(Color(0.8, 0.9, 1.0), Vector2(1, -0.4), 0.6)
+		rp.auto_face = i != 0
+		add_child(rp)
+		rp.play("victory" if i == 0 else "clap", true)
+		rp.set_face("happy" if i < 3 else "dizzy")
+		row_p.append(rp)
 
 
 func _process(delta: float) -> void:
@@ -50,6 +68,7 @@ func _process(delta: float) -> void:
 			c.p.x = randf() * 1400
 	for i in sel_anim.size():
 		sel_anim[i] = lerpf(sel_anim[i], 1.0 if sel == i else 0.0, 1.0 - exp(-delta * 16.0))
+	_place_puppets()
 	var d := Game.menu_dir("p_left", "p_right")
 	if d != 0:
 		sel = (sel + d + items.size()) % items.size()
@@ -57,6 +76,37 @@ func _process(delta: float) -> void:
 	if t > 0.9 and Input.is_action_just_pressed("m_accept"):
 		_activate(sel)
 	queue_redraw()
+
+
+func _hero_rect() -> Rect2:
+	return Rect2(24, 24, get_viewport_rect().size.x * 0.42, 540)
+
+
+func _row_rect(i: int) -> Rect2:
+	var vs := get_viewport_rect().size
+	var rx := _hero_rect().end.x + 28
+	var rk := UiUtil.ease_out((t - 0.35 - i * 0.08) / 0.35)
+	return Rect2(rx + (1.0 - rk) * 500, 134.0 + i * 84, vs.x - rx - 24, 72)
+
+
+func _place_puppets() -> void:
+	var rows: Array = res.rows
+	var hero := _hero_rect()
+	var foot := Vector2(hero.get_center().x, hero.end.y - 150)
+	var pk := UiUtil.ease_back((t - 0.15) / 0.45)
+	var wid: String = rows[0].id
+	var h := (236.0 if wid != "claude" else 168.0) * maxf(0.0, pk)
+	var breathe := 1.0 + 0.012 * sin(t * 2.6)
+	winner_p.visible = pk > 0.0
+	winner_p.scale = Vector2(1.0 / breathe, breathe) * h / winner_p.height
+	winner_p.position = foot
+	for i in row_p.size():
+		var rr := _row_rect(i)
+		var rp := row_p[i]
+		var rh := 44.0 if rows[i].id != "claude" else 32.0
+		rp.visible = t > 0.35 + i * 0.08
+		rp.scale = Vector2.ONE * rh / rp.height
+		rp.position = rr.position + Vector2(104, 36 + 22)
 
 
 func _activate(i: int) -> void:
@@ -100,15 +150,6 @@ func _draw() -> void:
 			draw_set_transform(c.p, c.r, Vector2(c.s, c.s))
 			draw_rect(Rect2(-5, -3, 10, 6), Color(c.c, 0.85))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	# victory hops: squash on landing, stretch in the air
-	var cyc := fmod(t, 0.9)
-	var air := clampf(cyc / 0.5, 0.0, 1.0)
-	var hop := sin(air * PI) * 46.0 if cyc < 0.5 else 0.0
-	var sq := Vector2(0.9, 1.12) if cyc < 0.5 else Vector2(1.0 + 0.2 * exp(-(cyc - 0.5) * 9.0), 1.0 - 0.2 * exp(-(cyc - 0.5) * 9.0))
-	var h := 236.0 if wid != "claude" else 168.0
-	var pk := UiUtil.ease_back((t - 0.15) / 0.45)
-	if pk > 0.0:
-		Mascot.draw(self, wid, foot + Vector2(0, -hop), h * pk, {"t": t, "face": "happy", "sq": sq, "facing": 1, "walk": t * 8.0, "arm": 1.0 if cyc < 0.5 else 0.3})
 	var player_won: bool = res.player_place == 1
 	UiUtil.text_l(self, Vector2(hero.position.x + 32, hero.end.y - 62), String(win.name).to_upper(), 52, UiUtil.TEXT, -1, UiUtil.display())
 	UiUtil.label(self, Vector2(hero.position.x + 34, hero.end.y - 30), ("You win  ·  " if player_won else "CPU wins  ·  ") + String(FighterData.get_data(wid).title), Color(acc.lerp(Color.WHITE, 0.4), 0.9), 11)
@@ -133,9 +174,8 @@ func _draw() -> void:
 		UiUtil.label_c(self, rr.position + Vector2(40, 60), ["st", "nd", "rd", "th", "th"][i], Color(pcol, 0.8), 9)
 		var bc := rr.position + Vector2(104, 36)
 		var bcols: Array = Brand.card_colors(r.id)
-		draw_circle(bc, 27, bcols[0])
-		draw_arc(bc, 27, 0, TAU, 36, Color(Brand.accent(r.id), 0.8), 2.0, true)
-		Mascot.draw_fit(self, r.id, bc, Vector2(40, 40), {"face": "happy" if i == 0 else ("idle" if i < 3 else "dizzy"), "t": t + i})
+		draw_circle(bc, 29, bcols[0])
+		draw_arc(bc, 29, 0, TAU, 36, Color(Brand.accent(r.id), 0.8), 2.0, true)
 		UiUtil.text_l(self, rr.position + Vector2(144, 38), String(r.name).to_upper(), 26, UiUtil.TEXT, -1, UiUtil.display())
 		UiUtil.chip(self, rr.position + Vector2(162, 56), "CPU" if r.cpu else "P1", UiUtil.CPU_COLOR if r.cpu else UiUtil.P1_COLOR, 11)
 		var sx := rr.end.x - 236

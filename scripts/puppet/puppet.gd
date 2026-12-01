@@ -96,6 +96,9 @@ func setup(mascot_id: String, opts := {}) -> void:
 	add_child(flip)
 	PuppetDesigns.build(self, id)
 	_finalize()
+	if opts.get("static", false):
+		set_face(opts.get("face", "idle"))
+		return
 	_build_animation()
 	set_face(opts.get("face", "idle"))
 	_pending = opts.get("clip", "idle")
@@ -321,6 +324,8 @@ func has_clip(n: String) -> bool:
 ## Switches clip. Locomotion pairs listed in BLENDS cross-fade; everything else cuts.
 func play(n: String, restart := false) -> void:
 	_then = ""
+	if sm == null:
+		return
 	if not is_inside_tree():
 		_pending = n
 		return
@@ -353,7 +358,7 @@ func play_then(a: String, b: String) -> void:
 ## Advances the current clip by dt seconds (0 = frozen, e.g. hit-lag) and re-applies the
 ## procedural layer.
 func step(dt: float) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or tree == null:
 		return
 	if _then != "" and _pending == "" and playback.get_current_play_position() >= playback.get_current_length() - 0.001:
 		var nxt := _then

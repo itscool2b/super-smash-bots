@@ -13,10 +13,12 @@ var flash_a := 0.0
 var banners: Array = []
 var pause_rects: Array[Rect2] = []
 var pause_anim: Array[float] = [0.0, 0.0]
+var ko_flash: Dictionary = {}
 
 
 func on_ko(f: Fighter) -> void:
 	shake[f] = 22.0
+	ko_flash[f] = 1.0
 
 
 func announce(text: String, col: Color, id := "") -> void:
@@ -45,6 +47,7 @@ func _process(delta: float) -> void:
 		last_pct[f] = f.percent
 		shake[f] = maxf(0.0, shake.get(f, 0.0) - rd * 45.0)
 		pop[f] = maxf(0.0, pop.get(f, 0.0) - rd * 4.0)
+		ko_flash[f] = maxf(0.0, ko_flash.get(f, 0.0) - rd * 1.8)
 	for i in range(banners.size() - 1, -1, -1):
 		banners[i].t += rd
 		if banners[i].t > 2.4:
@@ -101,21 +104,22 @@ func _draw_cards(vs: Vector2) -> void:
 		var r := Rect2(x0 + i * (pw + 10), vs.y - 94, pw, 80)
 		var out := f.stocks <= 0
 		var a := 0.5 if out else 1.0
-		var acc := Brand.accent(f.id)
-		var slot := UiUtil.CPU_COLOR if f.is_cpu else UiUtil.P1_COLOR
+		var slot := f.port_color()
 		UiUtil.shadow(self, r, 18, 0.9 * a)
-		UiUtil.rrect_grad(self, r, 18, Color(0.1, 0.13, 0.22, 0.88 * a), Color(0.04, 0.05, 0.1, 0.9 * a))
-		UiUtil.rrect_stroke(self, r, 18, Color(1, 1, 1, 0.08), 1.0)
-		draw_rect(Rect2(r.position.x + 18, r.position.y, r.size.x - 36, 2), Color(acc, 0.85 * a))
-		# avatar with the fighter's live expression
+		UiUtil.rrect_grad(self, r, 18, Color(0.1, 0.13, 0.22, 0.88 * a).lerp(Color(slot.darkened(0.55), 0.9 * a), 0.35), Color(0.04, 0.05, 0.1, 0.9 * a))
+		UiUtil.rrect_stroke(self, r, 18, Color(slot, 0.35 * a), 1.5)
+		draw_rect(Rect2(r.position.x + 18, r.position.y, r.size.x - 36, 3), Color(slot, 0.95 * a))
+		var kf: float = ko_flash.get(f, 0.0)
+		if kf > 0.0:
+			UiUtil.rrect(self, r, 18, Color(slot.lightened(0.3), 0.55 * kf))
+		# avatar: the fighter's puppet portrait, mirroring its live expression
 		var bc := r.position + Vector2(40, 40)
 		var cols: Array = Brand.card_colors(f.id)
-		draw_circle(bc, 30, Color(cols[0], a))
-		draw_arc(bc, 30, 0, TAU, 40, Color(acc, 0.85 * a), 2.5, true)
+		draw_circle(bc, 31, Color(cols[0].lerp(slot.darkened(0.6), 0.3), a))
 		var face := "dizzy" if out else f.face_now
-		var mh := 44.0 if f.id != "claude" else 32.0
-		Mascot.draw(self, f.id, bc + Vector2(0, mh * 0.5), mh, {"t": t + i, "face": face, "alpha": a,
-			"sq": Vector2(1.0 + 0.02 * sin(t * 3.0 + i), 1.0 - 0.025 * sin(t * 3.0 + i))})
+		var bob := sin(t * 3.0 + i) * 1.2
+		PuppetPortraits.draw(self, f.id, face, bc + Vector2(0, 2 + bob), 68.0, a)
+		draw_arc(bc, 31, 0, TAU, 40, Color(slot, 0.95 * a), 3.0, true)
 		UiUtil.chip(self, bc + Vector2(0, 31), "CPU" if f.is_cpu else "P1", Color(slot, a), 11)
 		UiUtil.label(self, r.position + Vector2(80, 22), String(f.data.name), Color(1, 1, 1, 0.65 * a), 10)
 		if out:
@@ -144,9 +148,10 @@ func _draw_cards(vs: Vector2) -> void:
 			px -= 26
 			stocks = 1
 		for s in stocks:
-			var sc := Vector2(px - s * 19, r.position.y + 19)
-			draw_circle(sc, 8.5, Color(cols[0], 0.95))
-			Mascot.draw_fit(self, f.id, sc, Vector2(14, 14), {"face": "idle"})
+			var sc := Vector2(px - s * 21, r.position.y + 19)
+			draw_circle(sc, 9.5, Color(cols[0], 0.95))
+			PuppetPortraits.draw(self, f.id, "idle", sc + Vector2(0, 1), 22.0)
+			draw_arc(sc, 9.5, 0, TAU, 20, Color(slot, 0.9), 1.5, true)
 
 
 func _draw_countdown(vs: Vector2) -> void:
@@ -192,23 +197,56 @@ func _draw_toasts(vs: Vector2) -> void:
 		UiUtil.rrect(self, r, 22, Color(0.04, 0.05, 0.1, 0.9 * ba))
 		UiUtil.rrect_stroke(self, r, 22, Color(b.col, 0.6 * ba), 1.5)
 		if b.id != "":
-			Mascot.draw_fit(self, b.id, r.position + Vector2(26, 22), Vector2(28, 28), {"face": "dizzy", "alpha": ba, "t": t})
+			PuppetPortraits.draw(self, b.id, "dizzy", r.position + Vector2(26, 22), 40.0, ba)
 		UiUtil.text_c(self, r.get_center() + Vector2(10, 1), b.text, 24, Color(1, 1, 1, ba), 0, UiUtil.display())
 
 
+## GAME! sting: veil, banner sweep, letters slamming in one by one with a tilt, ink shards,
+## expanding rings and a flash.
 func _draw_game(vs: Vector2) -> void:
 	var k := UiUtil.ease_out(game_t / 0.25)
 	var font := UiUtil.display()
 	var y := vs.y * 0.42
-	draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.35 * k))
+	draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0, 0, 0.38 * k))
 	draw_set_transform(Vector2((1.0 - k) * vs.x, 0), 0.0, Vector2.ONE)
 	UiUtil.banner(self, y, 150, vs.x, t, Color("1a1030"), UiUtil.GOLD)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	for j in 2:
-		draw_arc(Vector2(vs.x * 0.5, y), 80 + 500 * UiUtil.ease_out(game_t * 1.4 - j * 0.12), 0, TAU, 72, Color(UiUtil.GOLD, maxf(0.0, 0.5 - game_t * 0.5)), 6.0, true)
-	var sc := lerpf(2.6, 1.0, UiUtil.ease_out(game_t / 0.2))
-	UiUtil.text_c(self, Vector2(vs.x * 0.5, y + 8), "GAME!", int(170 * sc), Color(0, 0, 0, 0.45), 0, font)
-	UiUtil.text_c(self, Vector2(vs.x * 0.5, y), "GAME!", int(170 * sc), UiUtil.GOLD, 0, font)
+		draw_arc(Vector2(vs.x * 0.5, y), 80 + 520 * UiUtil.ease_out(game_t * 1.4 - j * 0.12), 0, TAU, 72, Color(UiUtil.GOLD, maxf(0.0, 0.5 - game_t * 0.5)), 6.0, true)
+	# ink shards bursting from behind the word
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 99
+	for s in 18:
+		var a := rr.randf() * TAU
+		var dist := 90.0 + 420.0 * UiUtil.ease_out(game_t * 1.6 - 0.1) * rr.randf_range(0.6, 1.0)
+		var sz := rr.randf_range(8.0, 22.0) * clampf(1.2 - game_t * 0.6, 0.0, 1.0)
+		if sz <= 0.5 or game_t < 0.1:
+			continue
+		var c := Vector2(vs.x * 0.5, y) + Vector2(cos(a), sin(a) * 0.55) * dist
+		var rot := a + game_t * 4.0
+		draw_colored_polygon(PackedVector2Array([c + Vector2(cos(rot), sin(rot)) * sz, c + Vector2(cos(rot + 2.4), sin(rot + 2.4)) * sz * 0.6,
+			c + Vector2(cos(rot + 3.9), sin(rot + 3.9)) * sz * 0.7]), Color(Puppet.INK, 0.9) if s % 3 else Color(UiUtil.GOLD, 0.9))
+	var word := "GAME!"
+	var size := 170
+	var total := font.get_string_size(word, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var x := vs.x * 0.5 - total * 0.5
+	for i in word.length():
+		var ch := word[i]
+		var cw := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		var lt := game_t - i * 0.055
+		if lt > 0.0:
+			var kk := clampf(lt / 0.16, 0.0, 1.0)
+			var sc := lerpf(2.5, 1.0, ease(kk, 0.35))
+			var tilt := deg_to_rad(-4.0 if i % 2 == 0 else 3.0) * (1.0 - kk * 0.4)
+			var c := Vector2(x + cw * 0.5, y)
+			draw_set_transform(c, tilt, Vector2(sc, sc))
+			UiUtil.text_c(self, Vector2(4, 9), ch, size, Color(0, 0, 0, 0.5 * kk), 0, font)
+			UiUtil.text_c(self, Vector2.ZERO, ch, size, UiUtil.GOLD, 8, font, Puppet.INK)
+			UiUtil.text_c(self, Vector2(0, -5), ch, size, Color(1, 1, 1, 0.22 * kk), 0, font)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		x += cw
+	if game_t < 0.14:
+		draw_rect(Rect2(Vector2.ZERO, vs), Color(1, 1, 1, (0.14 - game_t) / 0.14 * 0.6))
 
 
 func _draw_pause(vs: Vector2) -> void:
@@ -238,10 +276,10 @@ func _draw_offscreen(vs: Vector2) -> void:
 		var margin := 46.0
 		var cp := Vector2(clampf(sp.x, margin, vs.x - margin), clampf(sp.y, margin, vs.y - 136))
 		var dir := (sp - cp).normalized()
-		var acc := Brand.accent(f.id)
+		var acc := f.port_color()
 		draw_colored_polygon(PackedVector2Array([cp + dir * 50, cp + dir * 34 + dir.orthogonal() * 11, cp + dir * 34 - dir.orthogonal() * 11]), acc)
 		draw_circle(cp + Vector2(0, 4), 36, Color(0, 0, 0, 0.45))
 		draw_circle(cp, 36, Color(0.05, 0.06, 0.12, 0.94))
-		draw_arc(cp, 36, 0, TAU, 40, acc, 2.5, true)
-		Mascot.draw_fit(self, f.id, cp, Vector2(48, 44), {"face": f.face_now, "t": t})
+		PuppetPortraits.draw(self, f.id, f.face_now, cp + Vector2(0, 2), 70.0)
+		draw_arc(cp, 36, 0, TAU, 40, acc, 3.0, true)
 		UiUtil.text_c(self, cp + Vector2(0, 50), "%d%%" % int(f.percent), 18, pct_color(f.percent), 0, UiUtil.display())

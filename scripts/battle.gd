@@ -90,6 +90,8 @@ func _ready() -> void:
 		if f.puppet:
 			f.puppet.set_rim(stage.rim_color, stage.rim_dir, 0.85)
 	human = fighters[0]
+	if not Game.autotest and not Game.no_puppets and DisplayServer.get_name() != "headless":
+		PuppetPortraits.warm(ids)
 
 	cam = Camera2D.new()
 	cam.position = Vector2(0, -150)
