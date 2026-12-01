@@ -1,0 +1,25 @@
+# Cloudflare Worker that serves the Godot web export at supersmashbots.com.
+# Static assets (index.html, index.js, index.pck, icons, worklets) are Workers Static Assets.
+# index.wasm (~39.5 MB) is over the 25 MiB per-file Static Assets limit, so it lives in R2
+# and the Worker streams it from the WASM_BUCKET binding.
+name = "super-smash-bots"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "none"
+
+[[r2_buckets]]
+binding = "WASM_BUCKET"
+bucket_name = "super-smash-bots-wasm"
+
+[[routes]]
+pattern = "supersmashbots.com"
+custom_domain = true
+
+[[routes]]
+pattern = "www.supersmashbots.com"
+custom_domain = true

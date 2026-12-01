@@ -1,0 +1,73 @@
+# Super Smash Bots
+
+**Play it now: <https://supersmashbots.com>**
+
+A Super Smash Bros-style 2D platform fighter where the roster is AI assistant mascots. Pick one and fight the other four as CPU bots. Rack up damage percent, then launch them off the stage.
+
+It was built in [Ghost ADE](https://onghost.dev) with Claude Code (Opus 5.5) driving Godot 4, and ships as a single-threaded Godot web export.
+
+![Match start on Rack 42](docs/match.png)
+
+## The fighters
+
+| Fighter | Mascot of |
+|---|---|
+| **Claw'd** | Claude (Anthropic) |
+| **OpenAI Dot** | OpenAI |
+| **Grok Bot** | Grok Bot |
+| **Nous Girl** | Hermes (Nous Research) |
+| **Jollybot** | Muse (Meta) |
+
+Each fighter is a cutout puppet with its own animation set, specials and CPU personality. There are three stages: **Rack 42** (a datacenter), **Latent Space** and **Context Window**.
+
+![Title screen](docs/title.png)
+![Results screen](docs/results.png)
+
+## Controls
+
+| Action | Key |
+|---|---|
+| Move | `W` `A` `S` `D` |
+| Jump | `Space` |
+| Attack | `J` |
+| Special | `K` |
+| Shield | `L` |
+| Pause | `Esc` |
+
+The game runs in desktop browsers with WebGL 2 (Chrome, Edge or Firefox recommended; Safari's WebGL 2 support is less reliable).
+
+## Building it yourself
+
+1. Install **Godot 4.7** (standard build; the game is GDScript only, so no .NET) and the matching **web export templates**.
+2. Open `project.godot`. It uses the **Compatibility** renderer (WebGL 2 on the web).
+3. Run it from the editor, or export the **Web** preset from *Project → Export*, or from the command line:
+   ```sh
+   godot --headless --export-release "Web" build/web/index.html
+   ```
+   The export is single-threaded, so it does not need `SharedArrayBuffer` or cross-origin isolation headers and works on any static host.
+
+Docs worth reading: [ART_DIRECTION.md](ART_DIRECTION.md) (style bible), [DESIGN.md](DESIGN.md) (rules, movesets, stages, CPU AI) and [DEVLOG.md](DEVLOG.md) (how it was built).
+
+## Deploying (Cloudflare)
+
+`deploy/` holds the Cloudflare Worker that serves supersmashbots.com:
+
+- Everything in `build/web` except `index.wasm` is uploaded as [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/).
+- `index.wasm` (~39.5 MB) is larger than the 25 MiB per-file Static Assets limit, so it's stored in the R2 bucket `super-smash-bots-wasm`. The Worker streams it through the `WASM_BUCKET` binding with `Content-Type: application/wasm`.
+- `supersmashbots.com` and `www.supersmashbots.com` are attached as Worker custom domains.
+
+To deploy, export the web build, then run:
+
+```sh
+export CLOUDFLARE_API_TOKEN=...   # Workers Scripts, Workers R2 Storage, and Workers Routes / DNS edit on the zone
+export CLOUDFLARE_ACCOUNT_ID=...
+./deploy/deploy.sh
+```
+
+## Credits and legal
+
+See [CREDITS.md](CREDITS.md) for the engine, fonts and every brand asset with its source and license. Godot Engine is MIT-licensed, and its notice is also on the in-game credits screen.
+
+Claude, Claw'd, OpenAI, Grok, Grok Bot, Hermes, Nous Girl, Muse, Jollybot and related names, logos and mascots are trademarks and copyrights of their respective owners. They're used here with permission. Super Smash Bros. is a trademark of Nintendo; this game is not affiliated with or endorsed by Nintendo.
+
+Copyright © 2026 Arjun Bajpai. All rights reserved. The source is public to read, but no license is granted to reuse it.

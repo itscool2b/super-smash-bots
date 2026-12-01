@@ -4,3 +4,11 @@ tools/*.png
 tools/*.png.import
 # third-party screenshots for internal art reference only (not shipped, not versioned)
 assets/reference/
+deploy/public/
+deploy/.wrangler/
+deploy/node_modules/
+__pycache__/
+*.pyc
+REFERENCES.md
+.env
+.env.*
