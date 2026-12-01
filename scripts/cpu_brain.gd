@@ -95,7 +95,7 @@ func _update_target(battle: Node) -> void:
 	for o: Fighter in battle.fighters:
 		if o == f or o.stocks <= 0 or o.state == Fighter.S.DEAD:
 			continue
-		var s := f.position.distance_to(o.position) - o.percent * 0.9 + rng.randf() * 150.0
+		var s := f.position.distance_to(o.position) - o.percent * (1.8 if Game.demo_ai else 0.9) + rng.randf() * 150.0
 		if not o.is_cpu:
 			s -= PLAYER_FOCUS * 400.0
 		if o.state == Fighter.S.REVIVE:
@@ -137,10 +137,13 @@ func _decide(inp: Dictionary, battle: Node, main: Rect2) -> void:
 	var adx := absf(dx)
 	var sx := 1.0 if dx >= 0 else -1.0
 	var acc: float = ACCURACY[level]
+	# demo/trailer mode only: trade defense for aggression so the footage is wall-to-wall action
+	var def_k := 0.4 if Game.demo_ai else 1.0
+	var atk_k := 1.45 if Game.demo_ai else 1.0
 	var target_off := target.position.x < main.position.x or target.position.x > main.end.x
 
 	# --- defense
-	if can_act and _threatened(battle) and rng.randf() < ai.shield * DEFENSE[level] * 1.6:
+	if can_act and _threatened(battle) and rng.randf() < ai.shield * DEFENSE[level] * 1.6 * def_k:
 		if ai.counter > 0.0 and rng.randf() < ai.counter * 1.5:
 			inp.spc_p = true
 			inp.y = 1.0
@@ -159,7 +162,7 @@ func _decide(inp: Dictionary, battle: Node, main: Rect2) -> void:
 
 	# --- close range
 	if adx < 95.0 and dy > -60.0 and dy < 50.0:
-		if rng.randf() < acc * (0.45 + ai.aggro * 0.6):
+		if rng.randf() < acc * (0.45 + ai.aggro * 0.6) * atk_k:
 			var r := rng.randf()
 			if f.grounded:
 				if f.facing == int(sx) and r < 0.35:
@@ -237,7 +240,7 @@ func _decide(inp: Dictionary, battle: Node, main: Rect2) -> void:
 		inp.down_p = true
 		inp.y = 1.0
 		inp.x = 0.0
-	elif f.grounded and rng.randf() < 0.05 * ai.aggro:
+	elif f.grounded and rng.randf() < 0.05 * ai.aggro * atk_k:
 		_jump(inp, 4 if rng.randf() < 0.5 else 14)
 
 
