@@ -56,6 +56,16 @@ Docs worth reading: [ART_DIRECTION.md](ART_DIRECTION.md) (style bible), [DESIGN.
 - `index.wasm` (~39.5 MB) is larger than the 25 MiB per-file Static Assets limit, so it's stored in the R2 bucket `super-smash-bots-wasm`. The Worker streams it through the `WASM_BUCKET` binding with `Content-Type: application/wasm`.
 - `supersmashbots.com` and `www.supersmashbots.com` are attached as Worker custom domains.
 
+### Analytics and admin panel
+
+The Worker also runs first for the game page, `/api/*` and `/admin*` (`assets.run_worker_first`):
+
+- Each load of the game page is counted in a [D1](https://developers.cloudflare.com/d1/) database (`ssb-analytics`, schema in `deploy/migrations/`) with the referring host, country (`request.cf`) and device type. No IPs are stored: a visitor is a hash of IP + User-Agent + a random salt that rotates daily and is then deleted.
+- The Worker injects a small heartbeat script into `index.html` that pings `/api/t` every 30 s while the tab is visible, so "active now" (last 2 minutes) is real. It also reports when the engine finishes loading, and `battle.gd` reports match start/end through `JavaScriptBridge`.
+- `/admin` is a password-protected dashboard (active now, today / 7 / 30-day visits and uniques, daily chart, referrers, countries, devices, recent sessions; auto-refreshes). Login sets an HTTP-only, signed session cookie. It is `noindex` and login attempts are rate limited.
+- The password is only stored as a PBKDF2 hash in Worker secrets. Set them once with `wrangler secret put ADMIN_PASSWORD_HASH` (format `pbkdf2-sha256$100000$<salt b64>$<hash b64>`) and `wrangler secret put SESSION_SECRET` (any long random string).
+- A daily cron keeps 90 days of rows and deletes old salts.
+
 To deploy, export the web build, then run:
 
 ```sh
@@ -63,6 +73,8 @@ export CLOUDFLARE_API_TOKEN=...   # Workers Scripts, Workers R2 Storage, and Wor
 export CLOUDFLARE_ACCOUNT_ID=...
 ./deploy/deploy.sh
 ```
+
+`deploy.sh` creates the D1 database if needed, writes `deploy/wrangler.deploy.toml` (gitignored) with its real id, applies migrations, uploads `index.wasm` to R2 and deploys.
 
 ## Credits and legal
 

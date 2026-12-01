@@ -12,3 +12,4 @@ __pycache__/
 REFERENCES.md
 .env
 .env.*
+deploy/wrangler.deploy.toml

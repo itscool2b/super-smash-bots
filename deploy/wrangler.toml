@@ -11,6 +11,9 @@ workers_dev = true
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "none"
+# The Worker runs before assets only for the game page (to count visits + inject the analytics
+# heartbeat), the tracking API and the admin panel. Everything else stays asset-first.
+run_worker_first = ["/", "/index.html", "/api/*", "/admin", "/admin/*"]
 
 [[r2_buckets]]
 binding = "WASM_BUCKET"
@@ -23,3 +26,28 @@ custom_domain = true
 [[routes]]
 pattern = "www.supersmashbots.com"
 custom_domain = true
+
+# Analytics store. The real database_id is filled in by deploy.sh (looked up by name), so no
+# account resource ids live in this public repo.
+[[d1_databases]]
+binding = "DB"
+database_name = "ssb-analytics"
+database_id = "FILLED_IN_BY_DEPLOY_SH"
+migrations_dir = "migrations"
+
+# Login brute-force guard (plus a per-IP failure counter in D1) and a heartbeat flood guard.
+[[ratelimits]]
+name = "LOGIN_LIMIT"
+namespace_id = "4201"
+simple = { limit = 5, period = 60 }
+
+[[ratelimits]]
+name = "TRACK_LIMIT"
+namespace_id = "4202"
+simple = { limit = 60, period = 60 }
+
+# Daily retention cleanup just after midnight New York time.
+[triggers]
+crons = ["30 5 * * *"]
+
+# Secrets (wrangler secret put, never committed): ADMIN_PASSWORD_HASH, SESSION_SECRET.

@@ -40,6 +40,7 @@ var art: StageArt
 
 
 func _ready() -> void:
+	_track("match_start")
 	var bg_layer := CanvasLayer.new()
 	bg_layer.layer = -5
 	add_child(bg_layer)
@@ -118,6 +119,12 @@ func _ready() -> void:
 
 
 ## Adds camera trauma (amount in the old 0-28 "pixels" scale; shake grows with trauma squared).
+# Anonymous site analytics (web build only): tells the page shell a match started/ended.
+func _track(event: String) -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.ssbTrack && window.ssbTrack('%s')" % event, true)
+
+
 func add_shake(amount: float) -> void:
 	trauma = minf(1.0, trauma + amount / 30.0)
 
@@ -469,6 +476,7 @@ func _check_end() -> void:
 
 
 func _show_game() -> void:
+	_track("match_end")
 	end_phase = "game"
 	end_t = 0
 	Engine.time_scale = 1.0
