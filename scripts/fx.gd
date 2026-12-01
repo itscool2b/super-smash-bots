@@ -45,8 +45,11 @@ func text(pos: Vector2, s: String, col: Color, size := 26) -> void:
 	texts.append({"p": pos, "s": s, "c": col, "size": size, "life": 1.0, "max": 1.0})
 
 
+## A fading port-coloured silhouette of the fighter's current pose.
 func afterimage(f: Fighter) -> void:
-	ghosts.append({"id": f.id, "p": f.position + Vector2(0, -f.mark_size.y * 0.5), "life": 0.22, "max": 0.22})
+	if f.puppet == null or ghosts.size() > 24:
+		return
+	ghosts.append({"polys": f.puppet.silhouette(self), "c": f.port_color().lerp(Color.WHITE, 0.25), "life": 0.24, "max": 0.24})
 
 
 ## Hit spark scaled by knockback: a star flash, an expanding ring, speed lines and particles.
@@ -103,7 +106,10 @@ func _draw() -> void:
 		var c: Color = e.c
 		draw_circle(e.p, lerpf(e.r0, e.r1, k), Color(c, c.a * (1.0 - k)))
 	for g in ghosts:
-		Brand.draw_sprite(self, g.id, g.p, 1.0, 0.0, 0.3 * g.life / g.max)
+		var gc: Color = g.c
+		var ga: float = 0.42 * g.life / g.max
+		for poly: PackedVector2Array in g.polys:
+			draw_colored_polygon(poly, Color(gc, ga))
 	for e in parts:
 		var k: float = e.life / e.max
 		var c: Color = e.c

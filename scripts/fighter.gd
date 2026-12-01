@@ -72,6 +72,19 @@ var falls := 0
 var dealt := 0.0
 var w := 58.0
 var h := 70.0
+# animation bookkeeping (display only: combat never reads these)
+var puppet: Puppet
+var back_fx: Node2D
+var front_fx: Node2D
+var anim_key := ""
+var move_serial := 0
+var hit_serial := 0
+var land_serial := 0
+var jump_serial := 0
+var land_frame := -999
+var airjump_frame := -999
+var hit_kb := 0.0
+var prev_vel := Vector2.ZERO
 
 
 func setup(fighter_id: String, slot_i: int, cpu: bool, b: Node, stock_count: int) -> void:
@@ -87,6 +100,19 @@ func setup(fighter_id: String, slot_i: int, cpu: bool, b: Node, stock_count: int
 	mark_size = Brand.mascot_size(id)
 	if cpu:
 		brain = CpuBrain.new(self, Game.cpu_level)
+	z_index = 20 + slot * 40
+	back_fx = FighterFx.new()
+	back_fx.f = self
+	back_fx.z_index = -20
+	add_child(back_fx)
+	if not Game.no_puppets:
+		puppet = Puppet.make(id, {"seed": slot, "feather": 1.6})
+		add_child(puppet)
+	front_fx = FighterFx.new()
+	front_fx.f = self
+	front_fx.front = true
+	front_fx.z_index = 20
+	add_child(front_fx)
 
 
 func hurtbox() -> Rect2:
@@ -122,6 +148,12 @@ func counter_active() -> bool:
 
 # ================================================================ main tick
 func tick() -> void:
+	_sim()
+	if puppet != null:
+		_animate()
+
+
+func _sim() -> void:
 	anim_t += DT
 	if flash > 0:
 		flash -= 1
@@ -194,6 +226,7 @@ func _move_dir(pressed: Vector2) -> Vector2:
 func _set_state(s: int) -> void:
 	state = s
 	state_t = 0
+	state_serial += 1
 
 
 # ================================================================ states
@@ -253,6 +286,8 @@ func _st_air() -> void:
 	if buf_jump > 0 and air_jumps_left > 0:
 		buf_jump = 0
 		air_jumps_left -= 1
+		jump_serial += 1
+		airjump_frame = battle.frame
 		vel.y = -data.air_jump
 		vel.x = input.x * data.air
 		fastfall = false
@@ -402,6 +437,7 @@ func _start_move(mid: String) -> void:
 	move_id = mid
 	move = data.moves[mid]
 	move_t = 0
+	move_serial += 1
 	move_air = not grounded
 	hit_sets = []
 	for _w in move.get("win", []):
@@ -577,7 +613,7 @@ func _physics() -> void:
 		if Engine.get_physics_frames() % 2 == 0:
 			battle.fx.trail(center(), Color(1, 1, 1, 0.5))
 	else:
-		tumble = lerpf(tumble, 0.0, 0.3)
+		tumble = lerp_angle(tumble, 0.0, 0.3)
 
 
 func _body_overlaps(r: Rect2) -> bool:
@@ -670,6 +706,8 @@ func _land(r: Rect2, soft: bool) -> void:
 				_set_state(S.LANDING)
 		S.AIR:
 			_set_state(S.GROUND)
+			land_serial += 1
+			land_frame = battle.frame
 			battle.fx.dust(position, 4)
 			Game.play("land", 1.0, -10.0)
 
@@ -785,6 +823,8 @@ func receive_hit(attacker: Fighter, hit: Dictionary, dir_sign: int) -> String:
 	last_hit_by = attacker
 	last_hit_frame = battle.frame
 	flash = 10
+	hit_kb = kb
+	hit_serial += 1
 	return "hit"
 
 
@@ -793,13 +833,165 @@ static func knockback(hit: Dictionary, p: float, weight: float) -> float:
 	return ((p / 10.0 + p * d / 20.0) * (200.0 / (weight + 100.0)) * 1.4 + 18.0) * (hit.g / 100.0) + hit.b
 
 
-# ================================================================ drawing
-var mark_size := Vector2(70, 70)  # on-screen size of this fighter's mascot
+# ================================================================ animation & drawing (display only)
+var mark_size := Vector2(70, 70)  # on-screen size of this fighter's mascot (HUD, push-apart)
 var face_now := "idle"            # current expression (the HUD avatar mirrors it)
+var landed_flash := 0             # attacker's 1-frame flash when a hit connects
+var state_serial := 0
+
+## Mascots that do a forward flip on their air jump, and the moves that spin the whole body
+## (turns over the active window).
+const FLIPS := {"claude": true, "dot": false, "grok": true, "hermes": true, "muse": false}
+const SPINS := {"claude": {"nair": 2.0, "special_u": 3.0}, "hermes": {"nair": 1.0}, "muse": {"nair": 1.0}, "dot": {"airdodge": 0.0}}
+const LOCO := ["idle", "run", "jump", "fall"]
 
 
 func _process(_delta: float) -> void:
-	queue_redraw()
+	back_fx.queue_redraw()
+	front_fx.queue_redraw()
+
+
+func port_color() -> Color:
+	return UiUtil.port_color(slot)
+
+
+func anim_clip() -> String:
+	match state:
+		S.GROUND:
+			if battle.frame - land_frame < 6:
+				return "land"
+			return "run" if absf(vel.x) > 60.0 else "idle"
+		S.AIR:
+			if battle.frame - airjump_frame < 18:
+				return "airjump"
+			return "jump" if vel.y < -150.0 else "fall"
+		S.ATTACK:
+			if move.get("kind", "") == "counter" and counter_hit:
+				return "counter_hit"
+			return move_id
+		S.HITSTUN:
+			return "tumble" if hit_kb >= 60.0 else "hurt"
+		S.SHIELD:
+			return "shield"
+		S.DODGE:
+			return {"roll": "roll", "spot": "spotdodge", "air": "airdodge"}.get(dodge_kind, "roll")
+		S.HELPLESS:
+			return "helpless"
+		S.SHIELDBREAK:
+			return "dizzy"
+		S.LANDING:
+			return "land"
+		S.REVIVE:
+			return "revive"
+	return "idle"
+
+
+## Runs once per simulation tick, after the sim. Reads fighter state, never writes it.
+func _animate() -> void:
+	if state == S.DEAD:
+		puppet.visible = false
+		return
+	puppet.visible = true
+	var c := anim_clip()
+	var key := c
+	if c == "airjump":
+		key = "airjump#%d" % jump_serial
+	elif not (c in LOCO):
+		key = "%s#%d" % [c, state_serial]
+	if key != anim_key:
+		puppet.play(c, key.contains("#"))
+		anim_key = key
+	var frozen := hitlag > 0
+	var dt := 0.0 if frozen else DT
+	if state == S.ATTACK and c == move_id:
+		puppet.sync_to(move_t / 60.0, dt)
+	else:
+		puppet.step(dt)
+	var v := vel + kb_vel
+	if not frozen:
+		puppet.push((v - prev_vel) / DT)
+		prev_vel = v
+	puppet.set_facing(facing)
+	_root_pose()
+	_face_and_flash()
+
+
+func _root_pose() -> void:
+	var sq := Vector2.ONE
+	var spin := 0.0
+	var off := Vector2.ZERO
+	match state:
+		S.AIR, S.HELPLESS:
+			var vy := clampf(vel.y / 1000.0, -1.0, 1.0)
+			sq = Vector2(1.0 - 0.07 * absf(vy), 1.0 + 0.09 * absf(vy))
+			var aj: int = battle.frame - airjump_frame
+			if aj < 18 and FLIPS.get(id, false):
+				spin = TAU * ease(aj / 18.0, -1.6) * facing
+		S.HITSTUN:
+			spin = tumble
+		S.DODGE:
+			if dodge_kind == "roll" and state_t >= 3 and state_t <= 17:
+				spin = TAU * (state_t - 3) / 14.0 * dodge_dir.x
+			elif dodge_kind == "air" and state_t >= 2 and state_t <= 20:
+				spin = TAU * ease((state_t - 2) / 18.0, -1.4) * facing
+		S.ATTACK:
+			var turns: float = SPINS.get(id, {}).get(move_id, 0.0)
+			if turns > 0.0:
+				var ce := PuppetAnims.contact(move)
+				var k := clampf(float(move_t - ce.x) / maxf(1.0, ce.y - ce.x), 0.0, 1.0)
+				spin = TAU * turns * ease(k, -1.4) * facing
+	if land_squash > 0.0:
+		sq *= Vector2(1.0 + 0.26 * land_squash, 1.0 - 0.24 * land_squash)
+	elif land_squash < 0.0:
+		sq *= Vector2(1.0 + 0.16 * land_squash, 1.0 - 0.2 * land_squash)
+	if hitlag > 0 and state == S.HITSTUN:
+		off = Vector2(randf_range(-3.0, 3.0), randf_range(-1.5, 1.5))
+	if charging:
+		off.x += randf_range(-1.2, 1.2)
+	var cs := Vector2(0, -h * 0.5) * sq
+	puppet.rotation = spin
+	puppet.scale = sq
+	puppet.position = off + cs - cs.rotated(spin)
+
+
+func _face_and_flash() -> void:
+	var face := "idle"
+	match state:
+		S.AIR, S.HELPLESS:
+			if state == S.HELPLESS:
+				face = "dizzy"
+		S.HITSTUN:
+			face = "hurt" if state_t < 16 else ("dizzy" if kb_vel.length() > 500 else "hurt")
+		S.SHIELD, S.DODGE:
+			face = "guard"
+		S.SHIELDBREAK:
+			face = "dizzy"
+		S.LANDING:
+			face = "attack"
+		S.REVIVE:
+			face = "happy"
+		S.ATTACK:
+			face = "charge" if charging else "attack"
+	face_now = face
+	puppet.set_face(face)
+	# impact frame: solid white for the first hit-lag frames (ink stays), then a fading tint
+	var fl := 0.0
+	if flash >= 9:
+		fl = 1.0
+	elif flash > 0:
+		fl = flash / 8.0 * 0.5
+	if landed_flash > 0:
+		landed_flash -= 1
+		fl = maxf(fl, 0.4)
+	puppet.set_flash(fl)
+	var a := 1.0
+	if state == S.ATTACK and move.get("kind", "") == "teleport" and move_t < move.teleport.f:
+		a = clampf(1.0 - move_t / 6.0, 0.08, 1.0)
+	elif state == S.DODGE and is_invuln():
+		a = 0.5
+	elif invuln > 0 and state != S.REVIVE:
+		a = 0.55 if int(anim_t * 20.0) % 2 == 0 else 0.9
+	puppet.set_fade(a)
 
 
 func _ground_y() -> float:
@@ -814,198 +1006,105 @@ func _ground_y() -> float:
 	return best if found else INF
 
 
-func _draw() -> void:
+func _body_center() -> Vector2:
+	return Vector2(0, -mark_size.y * 0.5)
+
+
+func draw_back(ci: CanvasItem) -> void:
 	if state == S.DEAD:
 		return
-	var sp: Dictionary = Brand.spec(id)
 	var acc := Brand.accent(id)
-	var t := anim_t
-	# --- ground shadow
 	var gy := _ground_y()
 	if gy != INF:
 		var height := gy - position.y
 		var k := clampf(1.0 - height / 420.0, 0.15, 1.0)
-		FighterArt.ellipse(self, Vector2(0, height + 2), mark_size.x * 0.42 * k, 7.0 * k, Color(0, 0, 0, 0.45 * k))
+		FighterArt.ellipse(ci, Vector2(0, height + 2), mark_size.x * 0.46 * k, 7.0 * k, Color(0.02, 0.02, 0.06, 0.5 * k))
 	if state == S.REVIVE:
 		var pr := Rect2(-54, 2, 108, 12)
-		UiUtil.glow(self, Vector2(0, 8), 70, Color(acc, 0.35))
-		FighterArt.rrect(self, pr, 6, Color(acc, 0.9))
-		FighterArt.rrect(self, Rect2(-46, 4, 92, 4), 2, Color(1, 1, 1, 0.55))
-	# --- pose: squash & stretch (pivot at the feet), lean, lunge and face
-	var foot := Vector2.ZERO
-	var rot := 0.0
-	var alpha := 1.0
-	var sq := Vector2(1.0 + 0.025 * sin(t * 3.2), 1.0 - 0.03 * sin(t * 3.2))
-	var face := "blink" if fmod(t + slot * 0.9, 3.6) < 0.12 else "idle"
-	var arm := 0.0
-	match state:
-		S.GROUND:
-			if absf(vel.x) > 30:
-				rot = clampf(vel.x / data.walk, -1.0, 1.0) * 0.1
-				var step := absf(sin(walk_phase))
-				foot.y -= step * 5.0
-				sq = Vector2(1.0 - 0.06 * step, 1.0 + 0.08 * step)
-		S.AIR, S.HELPLESS:
-			rot = clampf(vel.x / maxf(1.0, data.air), -1.0, 1.0) * 0.1
-			var vy := clampf(vel.y / 900.0, -1.0, 1.0)
-			sq = Vector2(1.0 - 0.1 * absf(vy), 1.0 + 0.12 * absf(vy))
-			if state == S.HELPLESS:
-				face = "dizzy"
-		S.HITSTUN:
-			rot = tumble
-			face = "hurt" if state_t < 16 else ("dizzy" if kb_vel.length() > 500 else "hurt")
-			if state_t < 8:
-				var k := 1.0 - state_t / 8.0
-				sq = Vector2(1.0 + 0.3 * k, 1.0 - 0.28 * k)
-		S.SHIELD:
-			sq = Vector2(1.08, 0.9)
-			face = "guard"
-		S.SHIELDBREAK:
-			rot = sin(t * 10.0) * 0.18
-			sq = Vector2(1.0 + 0.06 * sin(t * 14.0), 1.0 - 0.06 * sin(t * 14.0))
-			face = "dizzy"
-		S.DODGE:
-			sq = Vector2(0.9, 1.08)
-			face = "guard"
-		S.LANDING:
-			face = "attack"
-		S.REVIVE:
-			face = "happy"
-			foot.y += sin(t * 3.0) * 3.0
-		S.ATTACK:
-			face = "attack"
-			var kind: String = move.get("kind", "normal")
-			var wins := active_windows()
-			if kind == "teleport" and move_t < move.teleport.f:
-				alpha = 0.12
-			if charging:
-				face = "charge"
-				foot.x += randf_range(-1.5, 1.5)
-				sq = Vector2(1.08, 0.92)
-			elif not wins.is_empty():
-				var hp: Vector2 = move.win[wins[0]].hits[0].p
-				var d := Vector2(hp.x * facing, hp.y + mark_size.y * 0.5)
-				if d.length() > 1.0:
-					foot += d.normalized() * 9.0
-					if absf(d.x) > absf(d.y):
-						sq = Vector2(1.18, 0.88)
-						rot += signf(d.x) * 0.12
-					else:
-						sq = Vector2(0.88, 1.18)
-				arm = 1.0
-			else:
-				var first: int = move.win[0].s if move.has("win") and not move.win.is_empty() else 6
-				if move_t < first:
-					sq = Vector2(1.1, 0.9)
-					foot.x -= facing * 4.0
-					arm = 0.4
-			if move_id in ["nair", "special_u"] and kind != "teleport":
-				rot = t * 14.0 * facing if id in ["grok", "dot"] else sin(t * 26.0) * 0.25
-	if land_squash > 0.0:
-		sq *= Vector2(1.0 + 0.28 * land_squash, 1.0 - 0.26 * land_squash)
-	elif land_squash < 0.0:
-		sq *= Vector2(1.0 + 0.16 * land_squash, 1.0 - 0.2 * land_squash)
-	if hitlag > 0 and state == S.HITSTUN:
-		foot += Vector2(randf_range(-4, 4), randf_range(-2, 2))
-	var center := foot + Vector2(0, -mark_size.y * 0.5)
-	# --- behind the mascot: shield fill, aura, hit flash, charge glow
+		UiUtil.glow(ci, Vector2(0, 8), 70, Color(port_color(), 0.35))
+		FighterArt.rrect(ci, pr, 6, Color(port_color(), 0.9))
+		FighterArt.rrect(ci, Rect2(-46, 4, 92, 4), 2, Color(1, 1, 1, 0.55))
 	if state == S.SHIELD:
 		var sk := shield_hp / SHIELD_MAX
-		draw_circle(Vector2(0, -mark_size.y * 0.5), 24 + 36 * sk, Color(acc, 0.22))
-	UiUtil.glow(self, center, mark_size.x * 0.62, Color(acc, 0.14 * alpha))
-	if flash > 0:
-		UiUtil.glow(self, center, mark_size.x * (0.45 + 0.025 * flash), Color(1, 1, 1, 0.035 * flash), 5)
+		ci.draw_circle(_body_center(), 24 + 36 * sk, Color(port_color(), 0.16))
 	if charging:
 		var ck := clampf(float(charge) / move.charge_max, 0.0, 1.0)
-		UiUtil.glow(self, center, mark_size.x * (0.6 + 0.5 * ck), Color(acc, 0.25 + 0.25 * ck))
-	# --- the mascot
-	face_now = face
-	Mascot.draw(self, id, foot, mark_size.y, {"t": t, "face": face, "sq": sq, "rot": rot, "facing": facing,
-		"walk": walk_phase, "alpha": alpha, "arm": arm})
-	# --- in front: attack effects and status rings
-	_draw_attack_fx(acc)
+		UiUtil.glow(ci, _body_center(), mark_size.x * (0.6 + 0.5 * ck), Color(acc, 0.22 + 0.25 * ck))
+
+
+func draw_front(ci: CanvasItem) -> void:
+	if state == S.DEAD:
+		return
+	var acc := Brand.accent(id)
+	var t := anim_t
+	var center := _body_center()
+	_draw_attack_fx(ci, acc)
 	if charging:
 		var ck2 := clampf(float(charge) / move.charge_max, 0.0, 1.0)
 		var oc := center + Vector2(0, -mark_size.y * 0.5 - 22)
-		draw_circle(oc, 6.0 + 12.0 * ck2, Color(acc, 0.55 + 0.3 * sin(t * 30.0)))
-		draw_arc(oc, 12.0 + 12.0 * ck2, -PI / 2, -PI / 2 + TAU * ck2, 32, Color.WHITE, 3.0, true)
+		ci.draw_circle(oc, 6.0 + 12.0 * ck2, Color(acc, 0.55 + 0.3 * sin(t * 30.0)))
+		ci.draw_arc(oc, 12.0 + 12.0 * ck2, -PI / 2, -PI / 2 + TAU * ck2, 32, Color.WHITE, 3.0, true)
 	if state == S.SHIELD:
 		var sk2 := shield_hp / SHIELD_MAX
-		draw_arc(Vector2(0, -mark_size.y * 0.5), 24 + 36 * sk2, 0, TAU, 40, Color(1, 1, 1, 0.75), 3.0, true)
-		draw_arc(Vector2(0, -mark_size.y * 0.5), 24 + 36 * sk2 - 5, -2.3, -1.4, 10, Color(1, 1, 1, 0.5), 3.0, true)
-	if is_invuln() and state != S.REVIVE and alpha > 0.5:
-		var pulse := 0.5 + 0.5 * sin(t * 18.0)
-		draw_arc(center, mark_size.x * 0.66, 0, TAU, 40, Color(1, 1, 1, 0.25 + 0.4 * pulse), 2.5, true)
+		var r := 24 + 36 * sk2
+		ci.draw_circle(center, r, Color(port_color(), 0.14))
+		ci.draw_arc(center, r, 0, TAU, 48, Color(port_color().lightened(0.5), 0.85), 3.0, true)
+		ci.draw_arc(center, r - 5, -2.3, -1.4, 12, Color(1, 1, 1, 0.6), 3.0, true)
 	if state == S.SHIELDBREAK:
 		for i in 3:
 			var a := t * 5.0 + i * TAU / 3
-			_star(center + Vector2(cos(a) * 30, -mark_size.y * 0.55 + sin(a) * 7), 6, UiUtil.GOLD)
+			_star(ci, center + Vector2(cos(a) * 30, -mark_size.y * 0.6 + sin(a) * 7), 6, UiUtil.GOLD)
 	if counter_active():
-		draw_arc(center, mark_size.x * 0.7, 0, TAU, 40, Color(1, 1, 1, 0.9), 3.0, true)
-		UiUtil.text_c(self, center + Vector2(0, -mark_size.y * 0.5 - 26), "I can't help with that.", 13, Color.WHITE, 4, UiUtil.bold())
-	# player tag
-	var ty := center.y - mark_size.y * 0.5 - 14
+		ci.draw_arc(center, mark_size.x * 0.7, 0, TAU, 40, Color(1, 1, 1, 0.9), 3.0, true)
+		UiUtil.text_c(ci, center + Vector2(0, -mark_size.y * 0.5 - 26), "I can't help with that.", 13, Color.WHITE, 4, UiUtil.bold())
+	# player tag in the port colour
+	var ty := center.y - mark_size.y * 0.5 - 16
 	if counter_active():
 		ty -= 22
-	var tag_col := UiUtil.CPU_COLOR if is_cpu else UiUtil.P1_COLOR
-	draw_colored_polygon(PackedVector2Array([Vector2(-6, ty + 8), Vector2(6, ty + 8), Vector2(0, ty + 15)]), tag_col)
-	UiUtil.chip(self, Vector2(0, ty), "CPU" if is_cpu else "P1", tag_col, 13)
+	var tag_col := port_color()
+	ci.draw_colored_polygon(PackedVector2Array([Vector2(-6, ty + 8), Vector2(6, ty + 8), Vector2(0, ty + 15)]), tag_col)
+	UiUtil.chip(ci, Vector2(0, ty), "CPU" if is_cpu else "P1", tag_col, 13)
 	if Game.show_hitboxes:
-		draw_rect(Rect2(-w * 0.5, -h, w, h), Color(1, 1, 0, 0.6), false, 1.0)
+		ci.draw_rect(Rect2(-w * 0.5, -h, w, h), Color(1, 1, 0, 0.6), false, 1.0)
 
 
-func _star(c: Vector2, r: float, col: Color) -> void:
-	var pts := PackedVector2Array()
-	for i in 10:
-		var a := -PI / 2 + TAU * i / 10
-		pts.append(c + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * 0.45))
-	draw_colored_polygon(pts, col)
+func _star(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
+	ci.draw_colored_polygon(PuppetGeo.star(c, r, r * 0.45, 5), col)
 
 
-func _draw_attack_fx(acc: Color) -> void:
+## Move props that are not part of the puppet (Claw'd's artifact panel and context window,
+## Jollybot's paint and notes). Swing arcs are smear overlays now.
+func _draw_attack_fx(ci: CanvasItem, _acc: Color) -> void:
 	var wins := active_windows()
 	if wins.is_empty():
 		return
 	var fxk: String = move.get("fx", "")
-	var body := Vector2(0, -mark_size.y * 0.5)
-	var c := Color(acc, 0.9)
-	var hi := Color(1, 1, 1, 0.85)
+	var body := _body_center()
 	for wi in wins:
 		for hit in move.win[wi].hits:
 			var p := Vector2(hit.p.x * facing, hit.p.y)
 			var r: float = hit.r
 			if Game.show_hitboxes:
-				draw_circle(p, r, Color(1, 0, 0, 0.35))
-			var dir := p - body
-			var a0 := dir.angle() if dir.length() > 4 else anim_t * 12.0
+				ci.draw_circle(p, r, Color(1, 0, 0, 0.35))
 			match fxk:
 				"panel":
 					var rr := Rect2(p - Vector2(18, 24), Vector2(36, 48))
-					FighterArt.rrect(self, rr, 4, Color("faf9f5"))
-					draw_rect(Rect2(rr.position, Vector2(rr.size.x, 8)), Color("d97757"))
+					FighterArt.rrect(ci, rr.grow(3), 6, Puppet.INK)
+					FighterArt.rrect(ci, rr, 4, Color("faf9f5"))
+					ci.draw_rect(Rect2(rr.position, Vector2(rr.size.x, 8)), Color("d97757"))
 					for k in 4:
-						draw_line(rr.position + Vector2(6, 15 + k * 8), rr.position + Vector2(30 - (k % 2) * 8, 15 + k * 8), Color("141413"), 2)
+						ci.draw_line(rr.position + Vector2(6, 15 + k * 8), rr.position + Vector2(30 - (k % 2) * 8, 15 + k * 8), Color("141413"), 2)
 				"window":
 					var wr := Rect2(p - Vector2(r, r * 0.8), Vector2(r * 2, r * 1.6))
-					draw_rect(wr, Color(0.98, 0.97, 0.96, 0.2))
-					draw_rect(wr, Color("faf9f5"), false, 4)
-					draw_rect(Rect2(wr.position, Vector2(wr.size.x, 9)), Color("d97757"))
-				"fist":
-					draw_line(body, p, Color(1, 1, 1, 0.45), 10)
-					draw_circle(p, r * 0.62, Color("0a0a0a"))
-					draw_arc(p, r * 0.62, 0, TAU, 24, Color.WHITE, 3, true)
-				"staff":
-					draw_line(body, p, Color.WHITE, 5)
-					draw_circle(p, 8, Color.WHITE)
-					draw_arc(p, r, a0 - 1.2, a0 + 1.2, 18, hi, 5, true)
+					ci.draw_rect(wr, Color(0.98, 0.97, 0.96, 0.2))
+					ci.draw_rect(wr.grow(2), Puppet.INK, false, 3)
+					ci.draw_rect(wr, Color("faf9f5"), false, 3)
+					ci.draw_rect(Rect2(wr.position, Vector2(wr.size.x, 9)), Color("d97757"))
 				"paint":
-					draw_line(body + Vector2(facing * 10, 0), p + Vector2(facing * r * 0.6, 0), Color("0082fb"), 22)
-					draw_line(body + Vector2(facing * 10, 7), p + Vector2(facing * r * 0.4, 9), Color("0040dc"), 10)
+					ci.draw_line(body + Vector2(facing * 10, 0), p + Vector2(facing * r * 0.6, 0), Color("0082fb"), 20)
+					ci.draw_line(body + Vector2(facing * 10, 7), p + Vector2(facing * r * 0.4, 9), Color("0040dc"), 9)
 				"notes":
 					for k in 3:
 						var np := p + Vector2(cos(anim_t * 8 + k * 2.1) * r * 0.6, sin(anim_t * 8 + k * 2.1) * r * 0.5)
-						draw_circle(np, 6, Color("0082fb"))
-						draw_line(np + Vector2(5, 0), np + Vector2(5, -16), Color("0082fb"), 2)
-				_:
-					draw_arc(p, r * 0.9, a0 - 1.35, a0 + 1.35, 20, c, 8, true)
-					draw_arc(p, r * 0.6, a0 - 1.05, a0 + 1.05, 16, hi, 3, true)
+						ci.draw_circle(np, 6, Color("0082fb"))
+						ci.draw_line(np + Vector2(5, 0), np + Vector2(5, -16), Color("0082fb"), 2)

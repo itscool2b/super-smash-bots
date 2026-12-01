@@ -68,6 +68,8 @@ func _ready() -> void:
 		f.state = Fighter.S.GROUND
 		fighter_layer.add_child(f)
 		fighters.append(f)
+		if f.puppet:
+			f.puppet.set_rim(stage.rim_color, stage.rim_dir, 0.85)
 	human = fighters[0]
 
 	cam = Camera2D.new()
@@ -249,6 +251,7 @@ func _apply_hit(a: Fighter, v: Fighter, h: Dictionary, dir_sign: int, c: Vector2
 			a.dealt += h.d
 			if melee:
 				a.hitlag = v.hitlag
+				a.landed_flash = 2
 			var kb := Fighter.knockback(h, v.percent, v.data.weight)
 			fx.hit_spark(c.lerp(v.center(), 0.5), FighterArt.ui_color(a.id), kb)
 			if kb > 90.0:

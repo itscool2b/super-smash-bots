@@ -15,6 +15,9 @@ var autotest := false     # run a 5-CPU match headlessly and quit (--autotest)
 var input_test := false   # drive the human controls from tools/input_driver.gd (--inputtest)
 var idle_player := false  # with --autotest: slot 0 stays a human that never presses anything (--idle)
 var autoshot := ""        # save a screenshot and quit (--shot=<scene>)
+var no_puppets := false   # skip building fighter puppets (--nopuppets, determinism test)
+var sim_seed := -1        # >= 0: seed every CPU brain from it (--seed=N, reproducible matches)
+var anim_test := false    # run the animation/combat coverage test and quit (--animtest)
 
 var sfx: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
@@ -49,6 +52,13 @@ func _ready() -> void:
 			player_fighter = arg.substr(10)
 		elif arg.begins_with("--stage="):
 			stage_id = arg.substr(8)
+		elif arg == "--nopuppets":
+			no_puppets = true
+		elif arg.begins_with("--seed="):
+			sim_seed = int(arg.substr(7))
+		elif arg == "--animtest":
+			anim_test = true
+			call_deferred("goto", "res://tools/anim_test.tscn")
 	if autotest:
 		call_deferred("goto", "res://scenes/battle.tscn")
 	elif autoshot != "":

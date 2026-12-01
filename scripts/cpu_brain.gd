@@ -28,7 +28,10 @@ func _init(fighter: Fighter, lvl: int) -> void:
 	f = fighter
 	level = clampi(lvl, 0, 2)
 	ai = f.data.ai
-	rng.randomize()
+	if Game.sim_seed >= 0:
+		rng.seed = hash(Game.sim_seed * 31 + f.slot)
+	else:
+		rng.randomize()
 	think_t = rng.randi_range(0, 10)
 
 

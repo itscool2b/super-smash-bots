@@ -23,6 +23,8 @@ const VIOLET := Color("7c5cff")
 const NAVY := Color("111827")
 const P1_COLOR := Color("ff4757")
 const CPU_COLOR := Color("7f8aa3")
+## Port colours (ART_DIRECTION.md 2.1): nameplates, tags, KO blasts and launch trails.
+const PORT := [Color("ff4757"), Color("3d8bff"), Color("ffc83d"), Color("34d17a"), Color("b46bff")]
 
 # ---------------------------------------------------------------- type tokens
 const F_DISPLAY := preload("res://assets/fonts/BarlowCondensed-ExtraBoldItalic.ttf")
@@ -32,6 +34,10 @@ const F_UI := preload("res://assets/fonts/Barlow-SemiBold.ttf")
 const F_BODY := preload("res://assets/fonts/Barlow-Medium.ttf")
 
 static var _caps: FontVariation
+
+
+static func port_color(slot: int) -> Color:
+	return PORT[clampi(slot, 0, PORT.size() - 1)]
 
 
 static func heavy() -> Font:

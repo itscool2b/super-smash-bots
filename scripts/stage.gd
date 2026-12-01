@@ -29,6 +29,9 @@ const PRESETS := {
 	},
 }
 const ORDER := ["rack42", "latent", "context"]
+## Stage rim light for the fighters (ART_DIRECTION.md 2.3 / 4.2): colour and world direction.
+const RIM := {"rack42": [Color("6fe3ff"), Vector2(1, -0.35)], "latent": [Color("ff7be5"), Vector2(-1, -0.35)],
+	"context": [Color("ffd27a"), Vector2(1, -0.4)]}
 
 var id := "rack42"
 var main := Rect2()
@@ -37,6 +40,8 @@ var solids: Array[Rect2] = []
 var softs: Array[Rect2] = []
 var blast := Rect2()
 var spawns: Array[Vector2] = []
+var rim_color := Color("6fe3ff")
+var rim_dir := Vector2(1, -0.35)
 var t := 0.0
 
 
@@ -51,6 +56,8 @@ func _init(preset := "rack42") -> void:
 	for s in p.spawns:
 		spawns.append(s)
 	blast = p.blast
+	rim_color = RIM[id][0]
+	rim_dir = RIM[id][1]
 
 
 func respawn_point(slot: int) -> Vector2:
