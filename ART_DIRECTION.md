@@ -108,7 +108,7 @@ Pixel exception: Claw'd's grid keeps square corners (miter joins) on both outlin
 
 ## 4. Lighting rules
 
-1. **Key light** comes from above and slightly front-left, shared by everyone.
+1. **Key light** comes from directly above, shared by everyone. The bands are baked into each part's geometry, so a light from straight above is the one that stays correct when a fighter turns around (only gloss spots mirror). Which side of a fighter glows is decided in world space by the rim shader (rule 2).
    - Each round part gets a **shadow band**: a crescent on its lower side, 28–35% of the part's height.
    - Glossy parts also get a **highlight**: a small upper-left shape. Glossy parts are Grok Bot's shell, Nous Girl's hair sheen, Dot's glasses lenses and the bow-tie sheen.
    - Plush (Dot's fur, Jollybot's fur) gets a broad soft highlight band, never a gloss spot.
@@ -148,7 +148,7 @@ Fighter (Node2D, origin = feet, z_index = slot * 40)
   - The geometry is computed once per part. Animation only changes bone transforms, so nothing is re-triangulated per frame.
   - Shadow, highlight and rim shapes are cut with `Geometry2D.clip_polygons` and `intersect_polygons`, using a copy of the part shifted along the light direction.
   - Ink outlines come from `Geometry2D.offset_polygon`.
-- **One `ShaderMaterial` per fighter,** shared by every polygon of that puppet. The polygon's role (fill / rim / ink) is encoded in its UV.
+- **One `ShaderMaterial` per fighter,** shared by every polygon of that puppet. The polygon's role (fill / rim / ink) is encoded in its UV. `Polygon2D` only passes custom UVs to a shader when it has a texture, so every part carries a shared 1×1 white texture.
   - Uniforms: `rim_color`, `rim_dir`, `rim_strength`, `flash`, `flash_color`, `invert`, `alpha`.
   - Per-instance uniforms are not used (unavailable for `canvas_item`).
 - **Plush edges.** Dot and Jollybot outlines get deterministic fur tufts: a 3–4 px zig-zag modulated by low-frequency noise, so the plush reads at a glance.
@@ -496,11 +496,11 @@ All particles are `CPUParticles2D`, the web-safe choice. Baked overlay frames ar
 | # | Effect | Trigger | Build | Timing |
 |---|---|---|---|---|
 | 1 | **Hit spark** | Every damaging hit | Pieces: <ul><li>An `AnimatedSprite2D` 6-frame star burst: white core, attacker-accent edge, random rotation, scaled 0.6–1.6 by knockback.</li><li>A shard burst: 6–14 particles, 260–620 px/s, damping 900, shrinking, ramp white → accent → transparent.</li><li>2–6 speed lines.</li></ul> | 10 frames |
-| 2 | **Impact flash and hit-stop** | Every hit | The victim fill goes full white for the first 2 hit-lag frames (ink stays), then the flash decays over 6 frames. The attacker flashes 0.35 for 1 frame. Both freeze for hit-lag (`d·0.35+3` frames) while the victim jitters. KB ≥ 120 adds a screen flash (white, 18% → 0 over 6 frames) and radial impact lines. KB ≥ 180 adds the **inverted impact frame**: 3 frames of a dark screen veil, the victim drawn as a paper silhouette (`invert`), a white shock ring. | 2–3 frames |
+| 2 | **Impact flash and hit-stop** | Every hit | The victim fill goes full white for the first 2 hit-lag frames (ink stays), then the flash decays over 6 frames. The attacker flashes 0.35 for 1 frame. Both freeze for hit-lag (`d·0.35+3` frames) while the victim jitters. KB ≥ 120 adds a screen flash (white, 18% → 0 over 6 frames) and radial impact lines. KB ≥ 160 (KO strength) adds the **inverted impact frame**: 3 frames of a dark screen veil, the victim drawn as a paper silhouette (`invert`), a white shock ring. | 2–3 frames |
 | 3 | **Launch smoke trail** | Hitstun with launch speed > 500 px/s | Puffs every 2 frames: soft circle, 6 → 24 px, port-tinted, then gray. Above 900 px/s, a `Line2D` ribbon behind the body (14 points, width 18 → 0, port color → transparent): the "launch trail". | while launched |
 | 4 | **Smear overlay** | The active window of every melee move | `AnimatedSprite2D`, 4 frames per type (`arc`, `thrust`, `uppercut`, `spin`, `stomp`, `low`), mapped across the active window and placed and rotated on the hitbox. Pieces: <ul><li>A white core.</li><li>An accent body: gold for the staff, paint-blue for the brush, spicy orange for Hot Take.</li><li>A 3 px ink rim on the outer edge.</li></ul> | the active window + 2 frames of fade |
 | 5 | **KO blast** | Blast-zone exit | A port-colored blast line from the exit point toward the stage center (wedge plus white core, 1.1 s). A 40-spark burst, a white shock ring, camera trauma 0.85, and a **KO zoom**: the camera punches 8% toward the blast for 12 frames, then settles. | 1.1 s |
-| 6 | **Screen-KO sting** | Every KO off the top, plus the final KO | The victim's puppet (a fresh instance, 5×) slams onto the "glass" in the KO face. Ink crack lines radiate from the contact point. It hangs 0.35 s, then slides down and off. The HUD stays visible above it. | 1.2 s |
+| 6 | **Screen-KO sting** | Every KO off the top, except a fighter's last stock (eliminations get a banner; the deciding KO gets the slow-mo zoom) | The victim's puppet (a fresh instance, 5×) slams onto the "glass" in the KO face. Ink crack lines radiate from the contact point. It hangs 0.35 s, then slides down and off. The HUD stays visible above it. | 1.2 s |
 | 7 | **Dust** | Jump, land, run steps, skid, wall bounce | Pieces: <ul><li>Radial puffs: soft circle, warm gray, 4–10 per event.</li><li>A ground ring for heavy landings.</li><li>A wall-bounce star.</li></ul> | 0.4 s |
 | 8 | **Shield break** | Shield HP ≤ 0 | The bubble shatters into 14 port-colored glass shards (triangle texture, spin, gravity), a white ring, a "SHIELD BREAK!" pop and dizzy birds over the head. | 0.8 s + dizzy |
 | 9 | **Shield** | Shielding | A translucent port-colored bubble with a paper rim arc and a highlight, sized by HP. It ripples on each blocked hit. | live |
@@ -512,7 +512,7 @@ All particles are `CPUParticles2D`, the web-safe choice. Baked overlay frames ar
 
 ## 10. Camera
 
-- **Framing:** the existing bounding-box fit, kept. Zoom is 0.42–0.95.
+- **Framing:** fits the fighters (not the whole stage) with ~165 px side and ~225 px head margins, zoom 0.5–1.5. When everyone fits with room to spare, the play plane sits just above the HUD and the spare room goes to the sky.
 - **Damping:** the follow is a critically damped spring (ω = 6 for position, 5 for zoom), so big moves *settle* instead of lerping.
 - **Trauma shake:**
   - Trauma rises with hits (`kb/220`, capped at 0.6 per hit) and KOs (0.85), and decays at 1.6/s.
@@ -524,7 +524,7 @@ All particles are `CPUParticles2D`, the web-safe choice. Baked overlay frames ar
 
 ## 11. Stage plans
 
-Every stage is built from `Parallax2D` layers in the world canvas: `scroll_scale` per layer, `repeat_size` with `repeat_times` 3 so zoomed-out views have no gaps, and an `autoscroll` drift on sky and particle layers. The stage geometry (collision) is unchanged. Only the dressing changes.
+Every stage is built from `Parallax2D` layers in the world canvas, one per depth (`scroll_scale`). `Parallax2D` follows the camera's position but ignores its zoom, so each layer's `Depth` child is rescaled every frame to the zoom that depth would see (`1 / (1 + s(1/z - 1))`). Distant layers therefore zoom less than the world, like a camera dolly. Layers are authored wide enough that no repeat is needed. The stage geometry (collision) is unchanged. Only the dressing changes.
 
 ### 11.1 Rack 42 (data center)
 

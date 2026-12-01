@@ -148,6 +148,10 @@ func on_ko(f: Fighter) -> void:
 	p.x = clampf(p.x, view.position.x, view.end.x)
 	p.y = clampf(p.y, view.position.y, view.end.y)
 	fx.ko_blast(p, f.port_color().lightened(0.15))
+	# KOs off the top smash into the "camera" (screen-KO sting); not the match-deciding one,
+	# which gets the slow-motion zoom instead
+	if f.position.y < b.position.y + 60.0 and f.stocks > 0 and not Game.autotest:
+		hud.screen_ko(f)
 	add_shake(26)
 	ko_punch = 1.0
 	ko_focus = p

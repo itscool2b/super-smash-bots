@@ -56,5 +56,5 @@ static func draw(ci: CanvasItem, id: String, face: String, c: Vector2, size: flo
 ## has to be built mid-fight.
 static func warm(ids: Array) -> void:
 	for id: String in ids:
-		for f: String in ["idle", "attack", "hurt", "dizzy", "guard", "happy"]:
+		for f: String in ["idle", "attack", "hurt", "dizzy", "guard", "happy", "ko"]:
 			get_tex(id, f)

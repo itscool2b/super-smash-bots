@@ -14,6 +14,13 @@ var banners: Array = []
 var pause_rects: Array[Rect2] = []
 var pause_anim: Array[float] = [0.0, 0.0]
 var ko_flash: Dictionary = {}
+var sting: Dictionary = {}   # screen-KO sting: {id, t, col}
+
+
+## Screen-KO sting (ART_DIRECTION.md 9.6): the KO'd mascot slams into the "glass", cracks it,
+## hangs for a beat, then slides down and off. Drawn under the HUD cards so they stay readable.
+func screen_ko(f: Fighter) -> void:
+	sting = {"id": f.id, "t": 0.0, "col": f.port_color(), "seed": randi() % 1000}
 
 
 func on_ko(f: Fighter) -> void:
@@ -48,6 +55,10 @@ func _process(delta: float) -> void:
 		shake[f] = maxf(0.0, shake.get(f, 0.0) - rd * 45.0)
 		pop[f] = maxf(0.0, pop.get(f, 0.0) - rd * 4.0)
 		ko_flash[f] = maxf(0.0, ko_flash.get(f, 0.0) - rd * 1.8)
+	if not sting.is_empty():
+		sting.t += rd
+		if sting.t > 1.25:
+			sting = {}
 	for i in range(banners.size() - 1, -1, -1):
 		banners[i].t += rd
 		if banners[i].t > 2.4:
@@ -82,6 +93,8 @@ static func pct_color(p: float) -> Color:
 
 func _draw() -> void:
 	var vs := get_viewport_rect().size
+	if not sting.is_empty():
+		_draw_sting(vs)
 	_draw_offscreen(vs)
 	_draw_cards(vs)
 	_draw_countdown(vs)
@@ -262,6 +275,34 @@ func _draw_pause(vs: Vector2) -> void:
 		pause_rects.append(rr)
 		UiUtil.button(self, rr, items[i], pause_anim[i], 24, UiUtil.RED if i == 0 else Color("4c6fff"))
 	UiUtil.label_c(self, Vector2(vs.x * 0.5, panel.end.y - 22), "F1 toggles hitbox view", UiUtil.DIM, 10)
+
+
+func _draw_sting(vs: Vector2) -> void:
+	var st: float = sting.t
+	var slam := clampf(st / 0.12, 0.0, 1.0)
+	var size := lerpf(60.0, minf(vs.x, vs.y) * 0.62, ease(slam, 0.35))
+	var slide := maxf(0.0, st - 0.55)
+	var c := vs * 0.5 + Vector2(0, -30 + slide * slide * 2400.0)
+	var a := clampf(1.0 - (st - 0.9) / 0.35, 0.0, 1.0)
+	if slam >= 1.0:
+		# cracks radiating from the impact point, in ink with a port-coloured glint
+		var rr := RandomNumberGenerator.new()
+		rr.seed = int(sting.seed)
+		var crack_a := clampf(1.0 - slide * 3.0, 0.0, 1.0) * a
+		for k in 11:
+			var ang := rr.randf() * TAU
+			var p := vs * 0.5 + Vector2(cos(ang), sin(ang)) * rr.randf_range(20, 60)
+			var pts := PackedVector2Array([p])
+			for j in 4:
+				ang += rr.randf_range(-0.5, 0.5)
+				p += Vector2(cos(ang), sin(ang)) * rr.randf_range(50, 120)
+				pts.append(p)
+			draw_polyline(pts, Color(0.02, 0.02, 0.05, 0.85 * crack_a), 5.0, true)
+			draw_polyline(pts, Color(Color(sting.col).lightened(0.5), 0.6 * crack_a), 1.6, true)
+		draw_circle(vs * 0.5, 50, Color(1, 1, 1, 0.25 * crack_a))
+	PuppetPortraits.draw(self, sting.id, "ko", c, size, a)
+	if st < 0.1:
+		draw_rect(Rect2(Vector2.ZERO, vs), Color(1, 1, 1, (0.1 - st) * 3.0))
 
 
 ## Bubbles at the screen edge for fighters outside the camera view.

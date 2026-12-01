@@ -88,7 +88,7 @@ func _draw() -> void:
 	var pr := Rect2(vs.x - 330, 22, 210, 44)
 	UiUtil.rrect_grad(self, pr, 22, UiUtil.SURFACE_HI, UiUtil.SURFACE)
 	UiUtil.chip(self, pr.position + Vector2(30, 22), "P1", UiUtil.P1_COLOR, 15)
-	Brand.draw_icon(self, pid, pr.position + Vector2(76, 22), 34)
+	PuppetPortraits.draw(self, pid, "happy", pr.position + Vector2(76, 20), 46.0)
 	UiUtil.text_l(self, pr.position + Vector2(100, 30), String(FighterData.get_data(pid).name).to_upper(), 20, UiUtil.TEXT, -1, UiUtil.display())
 	rects.clear()
 	var n := Stage.ORDER.size()
@@ -157,4 +157,4 @@ func _preview(r: Rect2, sid: String) -> void:
 	for i in FighterData.ORDER.size():
 		var sp2: Vector2 = p.spawns[i]
 		var id: String = FighterData.ORDER[i]
-		Mascot.draw(self, id, origin + sp2 * sc, 22.0 if id != "claude" else 16.0, {"t": t + i, "face": "idle"})
+		PuppetPortraits.draw(self, id, "idle", origin + sp2 * sc + Vector2(0, -15 + sin(t * 3.0 + i) * 1.0), 38.0)
