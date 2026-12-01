@@ -62,7 +62,7 @@ func _process(delta: float) -> void:
 func _activate(i: int) -> void:
 	Game.play("confirm")
 	match i:
-		0: Game.goto("res://scenes/battle.tscn")
+		0: Game.goto("res://scenes/vs_splash.tscn")
 		1: Game.goto("res://scenes/char_select.tscn")
 		2: Game.goto("res://scenes/title.tscn")
 

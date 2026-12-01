@@ -46,7 +46,7 @@ func _go() -> void:
 	leaving = true
 	Game.stage_id = Stage.ORDER[cursor]
 	Game.play("go")
-	Game.goto("res://scenes/battle.tscn")
+	Game.goto("res://scenes/vs_splash.tscn")
 
 
 func _unhandled_input(event: InputEvent) -> void:
