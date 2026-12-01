@@ -73,8 +73,18 @@ func _take_shot() -> void:
 		frames = int(autoshot.get_slice("@", 1))
 	for i in frames:
 		await get_tree().process_frame
+	var base := "res://tools/shot_%s" % autoshot.get_slice("@", 0).replace(":", "_")
 	var img := get_viewport().get_texture().get_image()
-	img.save_png("res://tools/shot_%s.png" % autoshot.get_slice("@", 0).replace(":", "_"))
+	img.save_png(base + ".png")
+	# --burst=N,step also saves N more frames, `step` frames apart (VFX review)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--burst="):
+			var n := int(arg.substr(8).get_slice(",", 0))
+			var step := maxi(1, int(arg.substr(8).get_slice(",", 1)))
+			for k in n:
+				for j in step:
+					await get_tree().process_frame
+				get_viewport().get_texture().get_image().save_png("/tmp/burst_%02d.png" % k)
 	get_tree().quit()
 
 

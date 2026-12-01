@@ -31,7 +31,7 @@ static func _clawd(p: Puppet) -> void:
 	var hi := Color("f0a07f")
 	p.height = 56.0
 	p.pixel = 3.5
-	p.accent = Color("f6e7d8")
+	p.accent = Color("ff8a5c")
 	p.info = {"hands": ["claw_f", "claw_b"], "kind": "crab", "cell": c}
 	var px := {"miter": true, "shade": sh, "rim_w": 3.0}
 	# legs (behind the shell): grid cols 2, 4, 7, 9 on rows 6-7

@@ -85,6 +85,11 @@ var land_frame := -999
 var airjump_frame := -999
 var hit_kb := 0.0
 var prev_vel := Vector2.ZERO
+var smear: AnimatedSprite2D
+var smear2: AnimatedSprite2D
+var mark: AnimatedSprite2D
+var impact_frames := 0      # inverted impact frame: "paper" (victim) or "ink" (attacker) silhouette
+var impact_role := ""
 
 
 func setup(fighter_id: String, slot_i: int, cpu: bool, b: Node, stock_count: int) -> void:
@@ -100,7 +105,7 @@ func setup(fighter_id: String, slot_i: int, cpu: bool, b: Node, stock_count: int
 	mark_size = Brand.mascot_size(id)
 	if cpu:
 		brain = CpuBrain.new(self, Game.cpu_level)
-	z_index = 20 + slot * 40
+	z_index = 30 + slot * 40
 	back_fx = FighterFx.new()
 	back_fx.f = self
 	back_fx.z_index = -20
@@ -108,6 +113,24 @@ func setup(fighter_id: String, slot_i: int, cpu: bool, b: Node, stock_count: int
 	if not Game.no_puppets:
 		puppet = Puppet.make(id, {"seed": slot, "feather": 1.6})
 		add_child(puppet)
+		for i in 2:
+			var sm := AnimatedSprite2D.new()
+			sm.sprite_frames = Fx.frames()
+			sm.animation = "arc"
+			sm.material = Fx.tint_material(vfx_color())
+			sm.visible = false
+			sm.z_index = 6
+			puppet.flip.add_child(sm)
+			if i == 0:
+				smear = sm
+			else:
+				smear2 = sm
+		mark = AnimatedSprite2D.new()
+		mark.sprite_frames = Fx.frames()
+		mark.animation = "sweat"
+		mark.visible = false
+		mark.z_index = 12
+		add_child(mark)
 	front_fx = FighterFx.new()
 	front_fx.f = self
 	front_fx.front = true
@@ -855,6 +878,136 @@ func port_color() -> Color:
 	return UiUtil.port_color(slot)
 
 
+## This fighter's effect colour (ART_DIRECTION.md 2.2): smears and hit sparks.
+func vfx_color() -> Color:
+	if puppet:
+		if id == "grok" and move_id == "side" and state == S.ATTACK:
+			return Color("ff7a2f")
+		return puppet.accent
+	return FighterArt.ui_color(id)
+
+
+func _smear_kind() -> String:
+	if move.get("kind", "normal") != "normal":
+		return ""
+	match move_id:
+		"jab": return "thrust"
+		"side": return "arc"
+		"up": return "up"
+		"down": return "low"
+		"nair": return "spin"
+		"down_air": return "stomp"
+	return ""
+
+
+## Smear overlay over the active window: lead, full, tail frames, then a fade frame.
+func _update_smear() -> void:
+	smear.visible = false
+	smear2.visible = false
+	if state != S.ATTACK:
+		return
+	var kind := _smear_kind()
+	var wins: Array = move.get("win", [])
+	if kind == "" or wins.is_empty():
+		return
+	var s0: int = wins[0].s
+	var e0: int = wins[wins.size() - 1].e
+	if move_t < s0 or move_t > e0 + 2:
+		return
+	var span := maxi(1, e0 - s0 + 1)
+	var fr := 3 if move_t > e0 else clampi(int(3.0 * (move_t - s0) / span), 0, 2)
+	var hit: Dictionary = wins[0].hits[0]
+	var hp: Vector2 = hit.p
+	var r: float = hit.r
+	var pivot := Vector2(0, -h * 0.55)
+	(smear.material as ShaderMaterial).set_shader_parameter("tint", vfx_color())
+	smear.offset = Vector2.ZERO
+	match kind:
+		"arc", "up", "low":
+			smear.animation = "arc"
+			if kind == "low":
+				pivot = Vector2(0, -h * 0.3)
+			var d := hp - pivot
+			var sc := (d.length() + r * 0.35) / 108.0
+			smear.position = pivot
+			if kind == "up":
+				smear.scale = Vector2(sc, -sc)
+				smear.rotation = d.angle() + deg_to_rad(12)
+			else:
+				smear.scale = Vector2(sc, sc)
+				smear.rotation = d.angle() - deg_to_rad(12)
+			if kind == "low" and (hit_count_first_window() > 1):
+				smear2.animation = "arc"
+				smear2.offset = Vector2.ZERO
+				smear2.position = pivot
+				smear2.scale = Vector2(-sc, sc)
+				smear2.rotation = -(d.angle() - deg_to_rad(12))
+				(smear2.material as ShaderMaterial).set_shader_parameter("tint", vfx_color())
+				smear2.frame = fr
+				smear2.visible = true
+		"spin":
+			smear.animation = "spin"
+			smear.position = pivot
+			smear.rotation = 0.0
+			smear.scale = Vector2.ONE * (hp.distance_to(pivot) + r) / 104.0
+		"thrust", "stomp":
+			smear.animation = "thrust"
+			var from := pivot if kind == "thrust" else Vector2(0, -h * 0.45)
+			var d2 := hp - from
+			smear.position = from
+			smear.offset = Vector2(128, 0)
+			smear.rotation = d2.angle()
+			smear.scale = Vector2((d2.length() + r * 0.7) / 236.0, 0.6 + r / 55.0)
+	smear.frame = fr
+	smear.visible = true
+
+
+func hit_count_first_window() -> int:
+	var wins: Array = move.get("win", [])
+	return 0 if wins.is_empty() else (wins[0].hits as Array).size()
+
+
+## Manga marks: dizzy birds on shield break, sweat when helpless, "!" when launched hard,
+## an anger cross while charging, sparkles on the revival platform.
+func _update_mark() -> void:
+	var m := ""
+	match state:
+		S.SHIELDBREAK: m = "dizzy"
+		S.HELPLESS: m = "sweat"
+		S.HITSTUN:
+			if hit_kb >= 110.0 and state_t < 45:
+				m = "exclaim"
+		S.ATTACK:
+			if charging:
+				m = "anger"
+		S.REVIVE: m = "sparkle"
+	if m == "":
+		mark.visible = false
+		return
+	mark.visible = true
+	if mark.animation != m:
+		mark.animation = m
+	var count := mark.sprite_frames.get_frame_count(m)
+	mark.frame = int(anim_t * 8.0) % count
+	var top := -mark_size.y
+	match m:
+		"dizzy":
+			mark.position = Vector2(0, top - 10)
+			mark.scale = Vector2.ONE * 0.85
+		"sweat":
+			mark.position = Vector2(-facing * mark_size.x * 0.42, top * 0.85)
+			mark.scale = Vector2.ONE * 0.6
+		"exclaim":
+			mark.position = Vector2(facing * mark_size.x * 0.5, top - 8)
+			mark.scale = Vector2.ONE * (0.75 + 0.35 * clampf(1.0 - state_t / 6.0, 0.0, 1.0))
+		"anger":
+			mark.position = Vector2(facing * mark_size.x * 0.42, top * 0.9)
+			mark.scale = Vector2.ONE * 0.6
+		"sparkle":
+			mark.position = Vector2(mark_size.x * 0.45, top * 0.9)
+			mark.scale = Vector2.ONE * 0.7
+
+
 func anim_clip() -> String:
 	match state:
 		S.GROUND:
@@ -890,6 +1043,7 @@ func anim_clip() -> String:
 func _animate() -> void:
 	if state == S.DEAD:
 		puppet.visible = false
+		mark.visible = false
 		return
 	puppet.visible = true
 	var c := anim_clip()
@@ -914,6 +1068,8 @@ func _animate() -> void:
 	puppet.set_facing(facing)
 	_root_pose()
 	_face_and_flash()
+	_update_smear()
+	_update_mark()
 
 
 func _root_pose() -> void:
@@ -984,6 +1140,11 @@ func _face_and_flash() -> void:
 		landed_flash -= 1
 		fl = maxf(fl, 0.4)
 	puppet.set_flash(fl)
+	if impact_frames > 0:
+		impact_frames -= 1
+		puppet.set_sil(1.0 if impact_role == "paper" else 0.0, 1.0 if impact_role == "ink" else 0.0)
+	else:
+		puppet.set_sil(0.0, 0.0)
 	var a := 1.0
 	if state == S.ATTACK and move.get("kind", "") == "teleport" and move_t < move.teleport.f:
 		a = clampf(1.0 - move_t / 6.0, 0.08, 1.0)
@@ -1050,10 +1211,6 @@ func draw_front(ci: CanvasItem) -> void:
 		ci.draw_circle(center, r, Color(port_color(), 0.14))
 		ci.draw_arc(center, r, 0, TAU, 48, Color(port_color().lightened(0.5), 0.85), 3.0, true)
 		ci.draw_arc(center, r - 5, -2.3, -1.4, 12, Color(1, 1, 1, 0.6), 3.0, true)
-	if state == S.SHIELDBREAK:
-		for i in 3:
-			var a := t * 5.0 + i * TAU / 3
-			_star(ci, center + Vector2(cos(a) * 30, -mark_size.y * 0.6 + sin(a) * 7), 6, UiUtil.GOLD)
 	if counter_active():
 		ci.draw_arc(center, mark_size.x * 0.7, 0, TAU, 40, Color(1, 1, 1, 0.9), 3.0, true)
 		UiUtil.text_c(ci, center + Vector2(0, -mark_size.y * 0.5 - 26), "I can't help with that.", 13, Color.WHITE, 4, UiUtil.bold())
@@ -1073,7 +1230,7 @@ func _star(ci: CanvasItem, c: Vector2, r: float, col: Color) -> void:
 
 
 ## Move props that are not part of the puppet (Claw'd's artifact panel and context window,
-## Jollybot's paint and notes). Swing arcs are smear overlays now.
+## Jollybot's notes). Swing arcs are smear overlays now.
 func _draw_attack_fx(ci: CanvasItem, _acc: Color) -> void:
 	var wins := active_windows()
 	if wins.is_empty():
@@ -1100,9 +1257,6 @@ func _draw_attack_fx(ci: CanvasItem, _acc: Color) -> void:
 					ci.draw_rect(wr.grow(2), Puppet.INK, false, 3)
 					ci.draw_rect(wr, Color("faf9f5"), false, 3)
 					ci.draw_rect(Rect2(wr.position, Vector2(wr.size.x, 9)), Color("d97757"))
-				"paint":
-					ci.draw_line(body + Vector2(facing * 10, 0), p + Vector2(facing * r * 0.6, 0), Color("0082fb"), 20)
-					ci.draw_line(body + Vector2(facing * 10, 7), p + Vector2(facing * r * 0.4, 9), Color("0040dc"), 9)
 				"notes":
 					for k in 3:
 						var np := p + Vector2(cos(anim_t * 8 + k * 2.1) * r * 0.6, sin(anim_t * 8 + k * 2.1) * r * 0.5)

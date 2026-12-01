@@ -60,6 +60,7 @@ func _ready() -> void:
 	proj_layer.z_index = 300
 	var fighter_layer := Node2D.new()
 	fx = Fx.new()
+	fx.battle = self
 	fx.z_index = 400
 	add_child(proj_layer)
 	add_child(fighter_layer)
@@ -280,16 +281,26 @@ func _apply_hit(a: Fighter, v: Fighter, h: Dictionary, dir_sign: int, c: Vector2
 				a.hitlag = v.hitlag
 				a.landed_flash = 2
 			var kb := Fighter.knockback(h, v.percent, v.data.weight)
-			fx.hit_spark(c.lerp(v.center(), 0.5), FighterArt.ui_color(a.id), kb)
+			var hold: Array = [a, v] if melee else [v]
+			fx.hit_spark(c.lerp(v.center(), 0.5), a.vfx_color(), kb, hold, v.kb_vel)
+			add_shake(clampf(kb * 0.07, 2.5, 15.0))
 			if kb > 90.0:
-				add_shake(kb * 0.08)
 				punch = maxf(punch, minf(0.1, kb / 1800.0))
 				Game.play("hit_heavy", 1.0, -2.0)
 			else:
 				Game.play("hit_light", 1.0, -4.0)
+			if kb > 120.0:
+				hud.flash(0.08 + minf(0.14, (kb - 120.0) / 600.0))
 			if kb > 160.0:
-				fx.ring(v.center(), Color(1, 1, 1, 0.9), 20, 160, 0.3, 6.0)
-				hud.flash(0.18)
+				fx.ring(v.center(), Color(1, 1, 1, 0.9), 20, 170, 0.3, 6.0)
+			if kb >= 160.0:
+				# KO-strength hit: inverted impact frame (dark veil, paper victim, ink attacker)
+				fx.impact_frame(4)
+				v.impact_frames = 4
+				v.impact_role = "paper"
+				if melee:
+					a.impact_frames = 4
+					a.impact_role = "ink"
 		"shield":
 			if melee:
 				a.hitlag = v.hitlag
@@ -310,7 +321,7 @@ func _counter(defender: Fighter, attacker: Fighter, h: Dictionary) -> void:
 		defender.dealt += ch.d
 	defender.hitlag = 14
 	fx.text(defender.center() + Vector2(0, -70), "REFUSED!", Color(1, 0.85, 0.75))
-	fx.hit_spark(attacker.center(), FighterArt.ui_color(defender.id), 150)
+	fx.hit_spark(attacker.center(), defender.vfx_color(), 150, [defender, attacker])
 	add_shake(12)
 	Game.play("counter")
 
