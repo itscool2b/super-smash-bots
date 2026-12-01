@@ -55,6 +55,40 @@ func add_feather(poly: PackedVector2Array, col: Color, width: float, role := ROL
 		polys.append(PackedInt32Array([base + i, base + j, base + n + j, base + n + i]))
 
 
+## A polygon with per-vertex colours and UVs (gradients, shader parameters per vertex).
+func add_vc(poly: PackedVector2Array, colors: PackedColorArray, uv_list: PackedVector2Array) -> void:
+	if poly.size() < 3:
+		return
+	var base := pts.size()
+	var idx := PackedInt32Array()
+	for i in poly.size():
+		pts.append(poly[i])
+		cols.append(colors[i] if i < colors.size() else colors[colors.size() - 1])
+		uvs.append(uv_list[i] if i < uv_list.size() else uv_list[uv_list.size() - 1])
+		idx.append(base + i)
+	polys.append(idx)
+
+
+## Radial gradient disc (centre colour -> edge colour): soft glows and halos.
+func add_fan(c: Vector2, r: Vector2, c_in: Color, c_out: Color, n := 18, uv := Vector2.ZERO) -> void:
+	var base := pts.size()
+	pts.append(c)
+	cols.append(c_in)
+	uvs.append(uv)
+	for i in n:
+		var a := TAU * i / n
+		pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
+		cols.append(c_out)
+		uvs.append(uv)
+	for i in n:
+		polys.append(PackedInt32Array([base, base + 1 + i, base + 1 + (i + 1) % n]))
+
+
+## Axis-aligned quad with a vertical gradient.
+func add_vgrad(r: Rect2, top: Color, bottom: Color, uv := Vector2.ZERO) -> void:
+	add_vc(PuppetGeo.rect(r), PackedColorArray([top, top, bottom, bottom]), PackedVector2Array([uv, uv, uv, uv]))
+
+
 func is_empty() -> bool:
 	return polys.is_empty()
 

@@ -19,7 +19,6 @@ var ended := false
 var end_t := 0
 var paused := false
 var pause_sel := 0
-var shake := 0.0
 var elim_order: Array[Fighter] = []
 var driver: RefCounted = null  # test-only input driver
 var end_phase := ""          # "" while playing, then "slowmo" (final KO) -> "game" (GAME! banner)
@@ -27,6 +26,17 @@ var slowmo_until := 0
 var final_ko_pos := Vector2.ZERO
 var has_final_ko := false
 var punch := 0.0             # camera zoom punch on heavy hits
+# camera (ART_DIRECTION.md section 10): fighter-framing fit, critically damped follow,
+# trauma shake with a slight roll, KO zoom punch
+var cam_vel := Vector2.ZERO
+var cam_z := 1.0
+var zoom_v := 0.0
+var trauma := 0.0
+var shake_t := 0.0
+var ko_punch := 0.0
+var ko_focus := Vector2.ZERO
+var noise := FastNoiseLite.new()
+var art: StageArt
 
 
 func _ready() -> void:
@@ -40,9 +50,17 @@ func _ready() -> void:
 	backdrop.calm = true
 	bg_layer.add_child(backdrop)
 	add_child(stage)
+	art = StageArt.new()
+	art.setup(stage.id, self)
+	add_child(art)
+	if art.replaces_backdrop:
+		backdrop.visible = false
+		stage.art_drawn = true
 	proj_layer = Node2D.new()
+	proj_layer.z_index = 300
 	var fighter_layer := Node2D.new()
 	fx = Fx.new()
+	fx.z_index = 400
 	add_child(proj_layer)
 	add_child(fighter_layer)
 	add_child(fx)
@@ -74,9 +92,13 @@ func _ready() -> void:
 
 	cam = Camera2D.new()
 	cam.position = Vector2(0, -150)
-	cam.zoom = Vector2(0.8, 0.8)
+	cam_z = 0.9
+	cam.zoom = Vector2(cam_z, cam_z)
+	cam.ignore_rotation = false
 	add_child(cam)
 	cam.make_current()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	noise.frequency = 0.25
 
 	var ui := CanvasLayer.new()
 	ui.layer = 5
@@ -92,8 +114,9 @@ func _ready() -> void:
 		driver = load("res://tools/input_driver.gd").new()
 
 
+## Adds camera trauma (amount in the old 0-28 "pixels" scale; shake grows with trauma squared).
 func add_shake(amount: float) -> void:
-	shake = minf(28.0, maxf(shake, amount))
+	trauma = minf(1.0, trauma + amount / 30.0)
 
 
 func spawn_projectile(f: Fighter, pd: Dictionary) -> void:
@@ -121,8 +144,12 @@ func on_ko(f: Fighter) -> void:
 	var view := _view_rect().grow(-30)
 	p.x = clampf(p.x, view.position.x, view.end.x)
 	p.y = clampf(p.y, view.position.y, view.end.y)
-	fx.ko_blast(p, FighterArt.ui_color(f.id).lightened(0.2))
-	add_shake(24)
+	fx.ko_blast(p, f.port_color().lightened(0.15))
+	add_shake(26)
+	ko_punch = 1.0
+	ko_focus = p
+	if art:
+		art.on_ko(p)
 	hud.flash(0.35)
 	Game.play("ko", 1.0, 0.0)
 	# the KO that decides the match gets a slow-motion zoom before GAME!
@@ -340,31 +367,54 @@ func _push_apart() -> void:
 
 
 func _update_camera() -> void:
-	var rect := Rect2(stage.main.get_center() + Vector2(0, -150), Vector2.ZERO)
-	rect = rect.grow_individual(640, 200, 640, 140)
+	var vs := get_viewport_rect().size
+	var rect := Rect2()
+	var have := false
 	for f in fighters:
 		if f.is_dead():
 			continue
 		var p := f.position
-		p.x = clampf(p.x, stage.blast.position.x + 300, stage.blast.end.x - 300)
-		p.y = clampf(p.y, stage.blast.position.y + 300, stage.blast.end.y - 200)
-		rect = rect.expand(p + Vector2(-140, -220)).expand(p + Vector2(140, 90))
-	var vs := get_viewport_rect().size
-	var z := minf(vs.x / rect.size.x, vs.y / (rect.size.y + 140.0))
-	z = clampf(z, 0.42, 0.95)
-	var c := rect.get_center() + Vector2(0, 50.0 / z)
-	var zl := 0.06
-	var pl := 0.1
+		p.x = clampf(p.x, stage.blast.position.x + 380, stage.blast.end.x - 380)
+		p.y = clampf(p.y, stage.blast.position.y + 380, stage.blast.end.y - 260)
+		var r := Rect2(p + Vector2(-165, -225), Vector2(330, 320))
+		rect = r if not have else rect.merge(r)
+		have = true
+	if not have:
+		rect = Rect2(stage.main.get_center() + Vector2(-520, -420), Vector2(1040, 540))
+	# the stage floor stays in shot so the play plane always reads
+	rect = rect.expand(Vector2(rect.get_center().x, stage.main.position.y + 66.0))
+	var hud_h := 112.0
+	var z := minf(vs.x / rect.size.x, (vs.y - hud_h) / rect.size.y)
+	z = clampf(z, 0.5, 1.5)
+	var c := rect.get_center() + Vector2(0, hud_h * 0.5 / z)
+	# when everyone fits with room to spare, sit the play plane low (just above the HUD) and give
+	# the spare room to the sky, like Smash, instead of centring and showing the stage's underside
+	var c_low := rect.end.y - (vs.y - hud_h - 14.0 - vs.y * 0.5) / z
+	if c_low < c.y:
+		c.y = lerpf(c.y, c_low, 0.65)
+	var w := 5.0
 	if end_phase == "slowmo" or (has_final_ko and end_phase == ""):
 		c = final_ko_pos
-		z = 0.62
-		zl = 0.12
-		pl = 0.16
+		z = 1.3
+		w = 7.0
+	if ko_punch > 0.0:
+		c = c.lerp(ko_focus, 0.2 * ko_punch)
+		z *= 1.0 + 0.09 * ko_punch
+		ko_punch = maxf(0.0, ko_punch - DT / 0.4)
+	z *= 1.0 + punch
 	punch = maxf(0.0, punch - 0.008)
-	cam.zoom = cam.zoom.lerp(Vector2(z, z) * (1.0 + punch), zl)
-	cam.position = cam.position.lerp(c, pl)
-	shake = maxf(0.0, shake - 1.2)
-	cam.offset = Vector2(randf_range(-shake, shake), randf_range(-shake, shake))
+	# critically damped spring: big moves settle instead of lerping
+	cam_vel += ((c - cam.position) * w * w - cam_vel * 2.0 * w) * DT
+	cam.position += cam_vel * DT
+	var wz := 3.6
+	zoom_v += ((z - cam_z) * wz * wz - zoom_v * 2.0 * wz) * DT
+	cam_z = clampf(cam_z + zoom_v * DT, 0.4, 1.6)
+	cam.zoom = Vector2(cam_z, cam_z)
+	trauma = maxf(0.0, trauma - 1.5 * DT)
+	shake_t += DT
+	var s := trauma * trauma
+	cam.offset = Vector2(noise.get_noise_2d(shake_t * 60.0, 0.0), noise.get_noise_2d(0.0, shake_t * 60.0)) * 32.0 * s / cam_z
+	cam.rotation = noise.get_noise_2d(shake_t * 40.0, 77.0) * deg_to_rad(1.5) * s
 	backdrop.focus = cam.position
 	backdrop.zoom = cam.zoom.x
 

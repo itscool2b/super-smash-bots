@@ -40,6 +40,7 @@ var solids: Array[Rect2] = []
 var softs: Array[Rect2] = []
 var blast := Rect2()
 var spawns: Array[Vector2] = []
+var art_drawn := false  # StageArt draws this stage's platforms
 var rim_color := Color("6fe3ff")
 var rim_dir := Vector2(1, -0.35)
 var t := 0.0
@@ -66,10 +67,13 @@ func respawn_point(slot: int) -> Vector2:
 
 func _process(delta: float) -> void:
 	t += delta
-	queue_redraw()
+	if not art_drawn:
+		queue_redraw()
 
 
 func _draw() -> void:
+	if art_drawn:
+		return
 	match id:
 		"latent": _draw_latent()
 		"context": _draw_context()
