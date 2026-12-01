@@ -68,6 +68,6 @@ export CLOUDFLARE_ACCOUNT_ID=...
 
 See [CREDITS.md](CREDITS.md) for the engine, fonts and every brand asset with its source and license. Godot Engine is MIT-licensed, and its notice is also on the in-game credits screen.
 
-Claude, Claw'd, OpenAI, Grok, Grok Bot, Hermes, Nous Girl, Muse, Jollybot and related names, logos and mascots are trademarks and copyrights of their respective owners. They're used here with permission. Super Smash Bros. is a trademark of Nintendo; this game is not affiliated with or endorsed by Nintendo.
+All names, logos and mascots belong to their owners. Super Smash Bots is not affiliated with or endorsed by them. Super Smash Bros. is a trademark of Nintendo; this game is not affiliated with or endorsed by Nintendo.
 
 Copyright © 2026 Arjun Bajpai. All rights reserved. The source is public to read, but no license is granted to reuse it.
