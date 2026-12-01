@@ -23,6 +23,7 @@ var elim_order: Array[Fighter] = []
 var driver: RefCounted = null  # test-only input driver
 var end_phase := ""          # "" while playing, then "slowmo" (final KO) -> "game" (GAME! banner)
 var slowmo_until := 0
+var slowmo_frame := 0
 var final_ko_pos := Vector2.ZERO
 var has_final_ko := false
 var punch := 0.0             # camera zoom punch on heavy hits
@@ -74,7 +75,7 @@ func _ready() -> void:
 	var spawn_order := [0, 1, 2, 3, 4]
 	for i in ids.size():
 		var f := Fighter.new()
-		var cpu := i != 0 or (Game.autotest and not Game.idle_player)
+		var cpu := i != 0 or (Game.autotest and not Game.idle_player) or Game.demo
 		f.setup(ids[i], i, cpu, self, Game.stocks)
 		f.position = stage.spawns[spawn_order[i]]
 		f.facing = 1 if f.position.x < 0 else -1
@@ -168,10 +169,11 @@ func on_ko(f: Fighter) -> void:
 	Game.play("ko", 1.0, 0.0)
 	# the KO that decides the match gets a slow-motion zoom before GAME!
 	var alive := fighters.filter(func(x: Fighter) -> bool: return x.stocks > 0).size()
-	if not Game.autotest and not has_final_ko and (alive <= 1 or (f == human and f.stocks <= 0)):
+	if not Game.autotest and not has_final_ko and (alive <= 1 or (f == human and f.stocks <= 0 and not Game.demo)):
 		has_final_ko = true
 		final_ko_pos = p.lerp(stage.main.get_center() + Vector2(0, -120), 0.45)
 		slowmo_until = Time.get_ticks_msec() + 1100
+		slowmo_frame = frame + 14  # demo/Movie Maker: wall-clock time is meaningless offline
 		Engine.time_scale = 0.2
 		hud.flash(0.8)
 	if f.stocks <= 0:
@@ -452,7 +454,7 @@ func _update_camera() -> void:
 func _check_end() -> void:
 	if ended:
 		if end_phase == "slowmo":
-			if Time.get_ticks_msec() >= slowmo_until:
+			if (Game.demo and frame >= slowmo_frame) or (not Game.demo and Time.get_ticks_msec() >= slowmo_until):
 				_show_game()
 			return
 		end_t += 1
@@ -464,7 +466,7 @@ func _check_end() -> void:
 			Game.goto("res://scenes/results.tscn")
 		return
 	var alive := fighters.filter(func(f: Fighter) -> bool: return f.stocks > 0)
-	var player_out := human.stocks <= 0 and (not Game.autotest or Game.idle_player)
+	var player_out := human.stocks <= 0 and (not Game.autotest or Game.idle_player) and not Game.demo
 	var timeout := Game.autotest and frame > 60 * 60 * 6
 	if alive.size() <= 1 or player_out or timeout:
 		ended = true

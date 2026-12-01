@@ -18,6 +18,8 @@ var autoshot := ""        # save a screenshot and quit (--shot=<scene>)
 var no_puppets := false   # skip building fighter puppets (--nopuppets, determinism test)
 var sim_seed := -1        # >= 0: seed every CPU brain from it (--seed=N, reproducible matches)
 var anim_test := false    # run the animation/combat coverage test and quit (--animtest)
+var demo := false         # attract/trailer mode: all-CPU matches driven by tools/demo_director.gd (--demo)
+var demo_ai := false      # aggressive "showcase" CPU tuning, demo only (--demo, or --demoai for headless tests)
 
 var sfx: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
@@ -38,6 +40,8 @@ func _ready() -> void:
 	add_child(layer)
 	_wipe = Wipe.new()
 	layer.add_child(_wipe)
+	var demo_cpu := -1
+	var demo_stocks := -1
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--autotest":
 			autotest = true
@@ -56,10 +60,27 @@ func _ready() -> void:
 			no_puppets = true
 		elif arg.begins_with("--seed="):
 			sim_seed = int(arg.substr(7))
+		elif arg == "--demo":
+			demo = true
+			demo_ai = true
+		elif arg == "--demoai":
+			demo_ai = true
+		elif arg.begins_with("--cpu="):
+			demo_cpu = clampi(int(arg.substr(6)), 0, 2)
+		elif arg.begins_with("--stocks="):
+			demo_stocks = clampi(int(arg.substr(9)), 1, 5)
 		elif arg == "--animtest":
 			anim_test = true
 			call_deferred("goto", "res://tools/anim_test.tscn")
-	if autotest:
+	# --cpu / --stocks only apply to the demo and headless test modes, never to a normal launch
+	if demo or demo_ai or autotest:
+		if demo_cpu >= 0:
+			cpu_level = demo_cpu
+		if demo_stocks >= 0:
+			stocks = demo_stocks
+	if demo:
+		add_child(load("res://tools/demo_director.gd").new())
+	elif autotest:
 		call_deferred("goto", "res://scenes/battle.tscn")
 	elif autoshot != "":
 		call_deferred("goto", "res://scenes/%s.tscn" % autoshot.get_slice(":", 0).get_slice("@", 0))

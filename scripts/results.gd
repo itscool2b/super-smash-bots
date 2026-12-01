@@ -157,8 +157,14 @@ func _draw() -> void:
 	# headline
 	var rx := hero.end.x + 28
 	var hk := UiUtil.ease_out(t / 0.4)
-	UiUtil.text_l(self, Vector2(rx + (1.0 - hk) * 80, 76), "VICTORY!" if player_won else "DEFEATED", 64, Color(UiUtil.GOLD if player_won else UiUtil.TEXT, hk), -1, UiUtil.display())
-	UiUtil.text_l(self, Vector2(rx + 2, 104), "Top of the leaderboard." if player_won else "You placed #%d. The leaderboard is not final." % res.player_place, 17, Color(UiUtil.MUTED, hk), -1, UiUtil.body())
+	var head := "VICTORY!" if player_won else "DEFEATED"
+	var sub := "Top of the leaderboard." if player_won else "You placed #%d. The leaderboard is not final." % res.player_place
+	if Game.demo:  # attract mode: no human player, so crown the winner instead
+		player_won = true
+		head = "WINNER!"
+		sub = "%s tops the leaderboard." % String(win.name)
+	UiUtil.text_l(self, Vector2(rx + (1.0 - hk) * 80, 76), head, 64, Color(UiUtil.GOLD if player_won else UiUtil.TEXT, hk), -1, UiUtil.display())
+	UiUtil.text_l(self, Vector2(rx + 2, 104), sub, 17, Color(UiUtil.MUTED, hk), -1, UiUtil.body())
 	# placements
 	var pw := vs.x - rx - 24
 	for i in rows.size():
