@@ -89,6 +89,7 @@ var smear: AnimatedSprite2D
 var smear2: AnimatedSprite2D
 var mark: AnimatedSprite2D
 var impact_frames := 0      # inverted impact frame: "paper" (victim) or "ink" (attacker) silhouette
+var frozen_tick := false    # this tick was swallowed by hit-lag (the animation freezes with it)
 var impact_role := ""
 
 
@@ -171,7 +172,13 @@ func counter_active() -> bool:
 
 # ================================================================ main tick
 func tick() -> void:
+	frozen_tick = false
 	_sim()
+
+
+## Display pass, run by the battle after every fighter has ticked AND hits are resolved, so the
+## contact frame already shows the hurt pose and impact flash. Never changes combat state.
+func animate() -> void:
 	if puppet != null:
 		_animate()
 
@@ -190,6 +197,7 @@ func _sim() -> void:
 	_buffer_inputs()
 	if hitlag > 0:
 		hitlag -= 1
+		frozen_tick = true
 		return
 	if invuln > 0:
 		invuln -= 1
@@ -1055,7 +1063,7 @@ func _animate() -> void:
 	if key != anim_key:
 		puppet.play(c, key.contains("#"))
 		anim_key = key
-	var frozen := hitlag > 0
+	var frozen := frozen_tick or hitlag > 0
 	var dt := 0.0 if frozen else DT
 	if state == S.ATTACK and c == move_id:
 		puppet.sync_to(move_t / 60.0, dt)

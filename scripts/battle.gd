@@ -195,10 +195,14 @@ func _physics_process(_delta: float) -> void:
 			Game.play("count")
 		elif countdown == 0:
 			Game.play("go")
+		for f in fighters:
+			f.animate()
 		_update_camera()
 		fx.tick(DT)
 		return
 	if end_phase == "game":
+		for f in fighters:
+			f.animate()
 		fx.tick(DT)
 		_update_camera()
 		_check_end()
@@ -221,6 +225,8 @@ func _physics_process(_delta: float) -> void:
 	_resolve_hits()
 	_resolve_projectiles()
 	_push_apart()
+	for f in fighters:
+		f.animate()
 	for i in range(projectiles.size() - 1, -1, -1):
 		if projectiles[i].dead:
 			projectiles[i].queue_free()
