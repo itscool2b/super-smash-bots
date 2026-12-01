@@ -26,6 +26,8 @@ var spinners: Array = []   # [Node2D, rad/s]
 var bobbers: Array = []    # [Node2D, base_y, amp, freq, phase, hop]
 var glows: Array = []      # [Light2D, base, amp, freq, phase]
 var redraws: Array[Node2D] = []
+var scrollers: Array = []  # [Node2D, velocity, wrap_rect] drifting props that wrap around
+var blinkers: Array = []   # [CanvasItem, period, duty, Light2D or null]
 var t := 0.0
 var cheer := 0.0
 var rng := RandomNumberGenerator.new()
@@ -47,7 +49,11 @@ func setup(stage_id: String, b: Node) -> void:
 	match id:
 		"rack42":
 			_rack42()
-			replaces_backdrop = true
+		"latent":
+			_latent()
+		"context":
+			_context()
+	replaces_backdrop = id in ["rack42", "latent", "context"]
 
 
 ## Spectators react to KOs.
@@ -80,6 +86,23 @@ func _process(delta: float) -> void:
 		(g[0] as PointLight2D).energy = maxf(0.0, float(g[1]) + float(g[2]) * sin(t * float(g[3]) + float(g[4])))
 	for n in redraws:
 		n.queue_redraw()
+	for sc: Array in scrollers:
+		var nd: Node2D = sc[0]
+		var wr: Rect2 = sc[2]
+		nd.position += (sc[1] as Vector2) * delta
+		if nd.position.y < wr.position.y:
+			nd.position.y += wr.size.y
+		elif nd.position.y > wr.end.y:
+			nd.position.y -= wr.size.y
+		if nd.position.x < wr.position.x:
+			nd.position.x += wr.size.x
+		elif nd.position.x > wr.end.x:
+			nd.position.x -= wr.size.x
+	for bl: Array in blinkers:
+		var on := fmod(t, float(bl[1])) < float(bl[1]) * float(bl[2])
+		(bl[0] as CanvasItem).visible = on
+		if bl[3] != null:
+			(bl[3] as PointLight2D).energy = 1.1 if on else 0.35
 
 
 # ================================================================ helpers
@@ -535,3 +558,352 @@ func _edge(m: PuppetMesh, x0: float, x1: float, y: float, col: Color, strength: 
 			PackedColorArray([Color(col, 0.3 * strength), Color(col, 0.3 * strength), Color(col, 0.0), Color(col, 0.0)]), uv4)
 	m.add_fan(Vector2(x0, y), Vector2(22, 22), Color(col, 0.6 * strength), Color(col, 0.0), 14)
 	m.add_fan(Vector2(x1, y), Vector2(22, 22), Color(col, 0.6 * strength), Color(col, 0.0), 14)
+
+
+func _add_mat() -> CanvasItemMaterial:
+	var m := CanvasItemMaterial.new()
+	m.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	return m
+
+
+func _particles(parent: Node2D, pos: Vector2, extents: Vector2, amount: int, life: float, col: Color, vel: Vector2, scale_: float) -> CPUParticles2D:
+	var e := CPUParticles2D.new()
+	e.local_coords = true
+	e.position = pos
+	e.amount = amount
+	e.lifetime = life
+	e.preprocess = life
+	e.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	e.emission_rect_extents = extents
+	e.direction = vel.normalized()
+	e.spread = 25.0
+	e.gravity = Vector2.ZERO
+	e.initial_velocity_min = vel.length() * 0.5
+	e.initial_velocity_max = vel.length()
+	e.texture = load("res://assets/fx/puff.png")
+	e.scale_amount_min = scale_ * 0.5
+	e.scale_amount_max = scale_
+	var g := Gradient.new()
+	g.set_color(0, Color(col, 0.0))
+	g.set_color(1, Color(col, 0.0))
+	g.add_point(0.25, Color(col, col.a))
+	g.add_point(0.75, Color(col, col.a * 0.7))
+	e.color_ramp = g
+	e.material = _add_mat()
+	parent.add_child(e)
+	return e
+
+
+# ================================================================ Latent Space
+func _latent() -> void:
+	var magenta := Color("ff5fd2")
+	var violet := Color("8d6bff")
+	var teal := Color("3df2d0")
+	var cols := [magenta, violet, teal]
+	# ---- L0 nebula sky
+	var sky := _layer(0.0, -100)
+	var m := PuppetMesh.new()
+	m.add_vgrad(Rect2(ANCHOR.x - 1800, ANCHOR.y - 1100, 3600, 800), Color("05021a"), Color("150a36"))
+	m.add_vgrad(Rect2(ANCHOR.x - 1800, ANCHOR.y - 300, 3600, 620), Color("150a36"), Color("1f1148"))
+	m.add_vgrad(Rect2(ANCHOR.x - 1800, ANCHOR.y + 320, 3600, 800), Color("1f1148"), Color("0b3440"))
+	_mesh(sky, m)
+	var neb := PuppetMesh.new()
+	for k in 10:
+		var nc: Color = cols[k % 3]
+		neb.add_fan(ANCHOR + Vector2(rng.randf_range(-950, 950), rng.randf_range(-430, 330)), Vector2(rng.randf_range(260, 560), rng.randf_range(130, 300)),
+			Color(nc, 0.09), Color(nc, 0.0), 28)
+	_mesh(sky, neb).material = _add_mat()
+	# ---- L1 stars (twinkling)
+	var stars := _layer(0.05, -95)
+	var sm := PuppetMesh.new()
+	for k in 240:
+		var tw := rng.randf_range(0.2, 1.4) if rng.randf() < 0.45 else 0.0
+		_led(sm, Vector2(rng.randf_range(-1900, 1900), rng.randf_range(-1200, 520)), Color(1, 1, 1, rng.randf_range(0.3, 0.85)), tw, rng.randf_range(1.2, 2.8))
+	_mesh(stars, sm, sh_blink)
+	# ---- L2 far: drifting embedding clusters with attention links, and a slow ring
+	var far := _layer(0.18, -90)
+	var centers := [Vector2(-780, -430), Vector2(840, -300), Vector2(40, -660)]
+	for k in 3:
+		var cc: Color = cols[k]
+		var cl := Node2D.new()
+		cl.position = centers[k]
+		far.add_child(cl)
+		var glow := PuppetMesh.new()
+		glow.add_fan(Vector2.ZERO, Vector2(260, 200), Color(cc, 0.12), Color(cc, 0.0), 24)
+		_mesh(cl, glow).material = _add_mat()
+		var dots := PuppetMesh.new()
+		var links := PuppetMesh.new()
+		var pts: Array[Vector2] = []
+		for i in 46:
+			var a := rng.randf() * TAU
+			var r := pow(rng.randf(), 0.6) * 170.0
+			var pp := Vector2(cos(a) * r, sin(a) * r * 0.72)
+			pts.append(pp)
+			_led(dots, pp, Color(cc.lerp(Color.WHITE, rng.randf() * 0.4), rng.randf_range(0.55, 1.0)), rng.randf_range(0.3, 1.2) if rng.randf() < 0.5 else 0.0, rng.randf_range(2.6, 5.2))
+		for i in 34:
+			var pa := pts[rng.randi() % pts.size()]
+			var pb := pts[rng.randi() % pts.size()]
+			if pa.distance_to(pb) < 120.0:
+				links.add(PuppetGeo.stroke(PackedVector2Array([pa, pb]), 1.3), Color(cc, 0.22))
+		_mesh(cl, links).material = _add_mat()
+		_mesh(cl, dots, sh_blink)
+		spinners.append([cl, (0.05 + k * 0.025) * (1.0 if k % 2 == 0 else -1.0)])
+	var ring_holder := Node2D.new()
+	ring_holder.position = Vector2(0, -260)
+	ring_holder.scale = Vector2(1.0, 0.3)
+	far.add_child(ring_holder)
+	var ring_rot := Node2D.new()
+	ring_holder.add_child(ring_rot)
+	var rd := PuppetMesh.new()
+	for i in 90:
+		var a := TAU * i / 90.0
+		_led(rd, Vector2(cos(a), sin(a)) * 980.0, Color(violet.lerp(teal, 0.5 + 0.5 * sin(a * 3.0)), 0.55), 0.0, 4.0)
+	_mesh(ring_rot, rd, sh_blink)
+	spinners.append([ring_rot, 0.04])
+	_light(far, centers[0], magenta, 0.9, 4.5, 0.25, 0.4)
+	# ---- L3 mid: lattice floor scrolling toward the camera, drifting vector arrows, rising dots
+	var mid := _layer(0.4, -80)
+	var gm := PuppetMesh.new()
+	gm.add_vc(PuppetGeo.rect(Rect2(-2600, 30, 5200, 900)), PackedColorArray([Color.WHITE]),
+		PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]))
+	var grid := _mesh(mid, gm)
+	var gmat := ShaderMaterial.new()
+	gmat.shader = load("res://assets/shaders/stage_grid.gdshader")
+	grid.material = gmat
+	var hz := PuppetMesh.new()
+	hz.add_vgrad(Rect2(-2600, -10, 5200, 40), Color(teal, 0.0), Color(teal, 0.22))
+	hz.add_vgrad(Rect2(-2600, 30, 5200, 70), Color(teal, 0.22), Color(teal, 0.0))
+	_mesh(mid, hz).material = _add_mat()
+	for i in 9:
+		var arrow := Node2D.new()
+		arrow.position = Vector2(rng.randf_range(-1500, 1500), rng.randf_range(-560, -60))
+		var ang := rng.randf_range(-0.6, 0.6) + (PI if rng.randf() < 0.5 else 0.0)
+		var ac: Color = cols[i % 3]
+		var ln := rng.randf_range(60, 130)
+		mid.add_child(arrow)
+		_paint(arrow, func(ci: CanvasItem) -> void:
+			var d := Vector2(cos(ang), sin(ang))
+			ci.draw_line(-d * ln * 0.5, d * ln * 0.5, Color(ac, 0.55), 3.0, true)
+			ci.draw_colored_polygon(PackedVector2Array([d * (ln * 0.5 + 12), d * ln * 0.5 + d.orthogonal() * 7, d * ln * 0.5 - d.orthogonal() * 7]), Color(ac, 0.7))
+			ci.draw_circle(-d * ln * 0.5, 3.5, Color(ac, 0.6)))
+		bobbers.append([arrow, arrow.position.y, rng.randf_range(6, 14), rng.randf_range(0.4, 0.9), rng.randf() * TAU, 0.0])
+	_particles(mid, Vector2(0, -200), Vector2(1300, 420), 60, 7.0, Color(0.75, 0.6, 1.0, 0.65), Vector2(0, -16), 0.11)
+	_light(mid, Vector2(0, 160), teal, 0.8, 5.0, 0.25, 0.55)
+	# ---- L4 the stage: an obsidian glass slab with glowing seams and a crystal underside
+	var st := Node2D.new()
+	st.z_index = -5
+	add_child(st)
+	var stage: Stage = battle.stage
+	var main := stage.main
+	var low := stage.lower
+	var under := Node2D.new()
+	st.add_child(under)
+	var um := PuppetMesh.new()
+	for i in 11:
+		var x := low.position.x + 30 + i * (low.size.x - 60) / 10.0
+		var dep := 70.0 + 60.0 * absf(sin(i * 1.9)) + (40.0 if i % 3 == 0 else 0.0)
+		var wdt := 34.0 + 16.0 * absf(cos(i * 1.3))
+		var shard := PackedVector2Array([Vector2(x - wdt, low.end.y - 6), Vector2(x + wdt, low.end.y - 6), Vector2(x + wdt * 0.15, low.end.y + dep)])
+		um.add(PuppetGeo.grow(shard, 3.0), INK)
+		um.add(shard, Color("2c1d63"))
+		um.add_all(PuppetGeo.cut(shard, Vector2(wdt * 0.35, 0)), Color("4a33a3"))
+	_mesh(under, um)
+	bobbers.append([under, 0.0, 3.0, 0.8, 0.0, 0.0])
+	_paint(st, func(ci: CanvasItem) -> void:
+		var slab := PackedVector2Array([Vector2(main.position.x, 0), Vector2(main.end.x, 0), Vector2(main.end.x - 6, main.end.y), Vector2(low.end.x, low.end.y),
+			Vector2(low.position.x, low.end.y), Vector2(main.position.x + 6, main.end.y)])
+		ci.draw_colored_polygon(PuppetGeo.grow(slab, 4.0), INK)
+		ci.draw_colored_polygon(slab, Color("1c1438"))
+		ci.draw_rect(Rect2(main.position, Vector2(main.size.x, 14)), Color("33266a"))
+		ci.draw_rect(Rect2(main.position, Vector2(main.size.x, 3)), Color("6e58c9"))
+		for i in 9:
+			var x0 := main.position.x + 40 + i * 105.0
+			ci.draw_colored_polygon(PackedVector2Array([Vector2(x0, 14), Vector2(x0 + 60, 14), Vector2(x0 + 30, 60)]), Color(0.29, 0.2, 0.6, 0.35))
+		UiUtil.text_l(ci, Vector2(main.position.x + 18, main.end.y - 8), "dim 4096  |  cos 0.97", 12, Color(0.8, 0.75, 1.0, 0.45)))
+	var seams := PuppetMesh.new()
+	var sx := main.position.x + 20.0
+	var sy := 30.0
+	var line := PackedVector2Array()
+	while sx < main.end.x - 20.0:
+		line.append(Vector2(sx, sy))
+		sx += rng.randf_range(40, 80)
+		sy = clampf(sy + rng.randf_range(-16, 16), 20.0, 52.0)
+	seams.add(PuppetGeo.stroke(line, 2.4), Color(0.78, 0.6, 1.0, 0.7), PuppetMesh.ROLE_FILL, 0.0)
+	seams.add(PuppetGeo.stroke(line, 9.0), Color(0.6, 0.4, 1.0, 0.18))
+	_mesh(st, seams).material = _add_mat()
+	for r: Rect2 in stage.softs:
+		_paint(st, func(ci: CanvasItem) -> void:
+			var plate := PackedVector2Array([r.position + Vector2(-8, 4), r.position + Vector2(10, -2), Vector2(r.end.x - 10, r.position.y - 2), Vector2(r.end.x + 8, r.position.y + 4),
+				Vector2(r.end.x - 24, r.position.y + 20), Vector2(r.position.x + 24, r.position.y + 20)])
+			ci.draw_colored_polygon(PuppetGeo.grow(plate, 4.0), INK)
+			ci.draw_colored_polygon(plate, Color("2a1f59"))
+			ci.draw_colored_polygon(PackedVector2Array([plate[0], plate[1], plate[2], plate[3], Vector2(r.end.x - 4, r.position.y + 8), Vector2(r.position.x + 4, r.position.y + 8)]), Color("4b37a6")))
+	var edge := PuppetMesh.new()
+	_edge(edge, main.position.x, main.end.x, main.position.y, Color("b48bff"), 1.0)
+	for r: Rect2 in stage.softs:
+		_edge(edge, r.position.x, r.end.x, r.position.y, teal, 0.75)
+	_mesh(st, edge, sh_pulse)
+	# ---- L5 foreground motes
+	var fg := _layer(1.3, 500)
+	var fm := PuppetMesh.new()
+	for k in 12:
+		var fc: Color = cols[k % 3]
+		fm.add_fan(Vector2(rng.randf_range(-1400, 1400), rng.randf_range(-900, 420)), Vector2.ONE * rng.randf_range(14, 36), Color(fc, 0.12), Color(fc, 0.0), 18)
+	var fmn := _mesh(fg, fm)
+	fmn.material = _add_mat()
+	scrollers.append([fmn, Vector2(6, -10), Rect2(-200, -300, 400, 600)])
+
+
+# ================================================================ Context Window
+func _context() -> void:
+	var gold := Color("ffc83d")
+	var paper := Color("f3ead8")
+	# ---- L0 warm IDE dark
+	var sky := _layer(0.0, -100)
+	var m := PuppetMesh.new()
+	m.add_vgrad(Rect2(ANCHOR.x - 1800, ANCHOR.y - 1100, 3600, 1100), Color("0b0907"), Color("1a140e"))
+	m.add_vgrad(Rect2(ANCHOR.x - 1800, ANCHOR.y, 3600, 1100), Color("1a140e"), Color("241b12"))
+	m.add_fan(ANCHOR + Vector2(0, 40), Vector2(900, 420), Color(gold, 0.05), Color(gold, 0.0), 32)
+	_mesh(sky, m)
+	# ---- L1 far: the context itself, giant faded lines scrolling up like a document being read
+	var far := _layer(0.1, -90)
+	var doc := Node2D.new()
+	far.add_child(doc)
+	var dm := PuppetMesh.new()
+	for copy in 2:
+		var y := -1300.0 + copy * 1300.0
+		for i in 26:
+			var x := -1500.0 + (rng.randi() % 3) * 60.0
+			var ln := rng.randf_range(400, 1900)
+			var c := Color(paper, 0.045) if i % 5 != 0 else Color(gold, 0.06)
+			dm.add(PuppetGeo.rrect(Rect2(x, y + i * 50.0, ln, 22), 11.0), c)
+			if rng.randf() < 0.5:
+				dm.add(PuppetGeo.rrect(Rect2(x + ln + 30, y + i * 50.0, rng.randf_range(120, 500), 22), 11.0), Color(paper, 0.03))
+	_mesh(doc, dm)
+	scrollers.append([doc, Vector2(0, -14), Rect2(-10, -1300, 20, 1300)])
+	# ---- L2 mid: floating panes and chat bubbles, the giant caret, a context meter
+	var mid := _layer(0.3, -80)
+	var panes := [[Vector2(-1180, -520), Vector2(380, 230)], [Vector2(-860, -170), Vector2(300, 170)], [Vector2(760, -560), Vector2(420, 250)],
+		[Vector2(980, -190), Vector2(280, 160)], [Vector2(-260, -760), Vector2(520, 150)]]
+	for i in panes.size():
+		var pane := Node2D.new()
+		pane.position = panes[i][0]
+		mid.add_child(pane)
+		var sz: Vector2 = panes[i][1]
+		var seed_i := i
+		_paint(pane, func(ci: CanvasItem) -> void:
+			var r := Rect2(Vector2.ZERO, sz)
+			FighterArt.rrect(ci, r.grow(3), 14, Color(0, 0, 0, 0.4))
+			FighterArt.rrect(ci, r.grow(1.5), 13, Color(gold, 0.18))
+			FighterArt.rrect(ci, r, 12, Color("231c14"))
+			FighterArt.rrect(ci, Rect2(r.position, Vector2(sz.x, 26)), 12, Color("2f261b"))
+			ci.draw_rect(Rect2(0, 14, sz.x, 12), Color("2f261b"))
+			for k in 3:
+				ci.draw_circle(Vector2(18 + k * 16, 13), 5, [Color("ff5f57"), Color("febc2e"), Color("28c840")][k])
+			var yy := 44.0
+			var rr := RandomNumberGenerator.new()
+			rr.seed = 77 + seed_i
+			while yy < sz.y - 14:
+				var lw := rr.randf_range(0.3, 0.9) * (sz.x - 40)
+				FighterArt.rrect(ci, Rect2(20, yy, lw, 9), 4, Color(paper, 0.13) if rr.randf() < 0.8 else Color(gold, 0.3))
+				yy += 18.0)
+		bobbers.append([pane, pane.position.y, rng.randf_range(5, 10), rng.randf_range(0.3, 0.6), rng.randf() * TAU, 0.0])
+	for b in 4:
+		var bub := Node2D.new()
+		bub.position = Vector2([-640.0, 560.0, -1350.0, 1300.0][b], [-420.0, -380.0, -60.0, -460.0][b])
+		mid.add_child(bub)
+		var bw := [190.0, 230.0, 160.0, 200.0][b] as float
+		var mine := b % 2 == 0
+		_paint(bub, func(ci: CanvasItem) -> void:
+			var col := Color("3a2c18") if mine else Color("26303a")
+			FighterArt.rrect(ci, Rect2(0, 0, bw, 54), 22, col)
+			ci.draw_colored_polygon(PackedVector2Array([Vector2(22 if mine else bw - 22, 50), Vector2(10 if mine else bw - 10, 66), Vector2(36 if mine else bw - 36, 50)]), col)
+			FighterArt.rrect(ci, Rect2(18, 15, bw * 0.7, 8), 4, Color(paper, 0.25))
+			FighterArt.rrect(ci, Rect2(18, 31, bw * 0.45, 8), 4, Color(paper, 0.18)))
+		bobbers.append([bub, bub.position.y, rng.randf_range(4, 9), rng.randf_range(0.4, 0.8), rng.randf() * TAU, 0.0])
+	var caret := Node2D.new()
+	caret.position = Vector2(560, -360)
+	mid.add_child(caret)
+	_paint(caret, func(ci: CanvasItem) -> void:
+		ci.draw_rect(Rect2(-9, -210, 18, 420), gold)
+		ci.draw_rect(Rect2(-9, -210, 6, 420), gold.lightened(0.3)))
+	var cl := _light(mid, Vector2(560, -360), gold, 1.1, 3.0, 0.0, 0.0)
+	glows.pop_back()
+	blinkers.append([caret, 1.06, 0.5, cl])
+	var meter := _paint(mid, func(ci: CanvasItem) -> void:
+		var k := fmod(t * 0.012, 1.0)
+		var r := Rect2(-1180, -690, 420, 18)
+		UiUtil.text_l(ci, r.position + Vector2(0, -12), "CONTEXT  %dK / 200K" % int(8 + k * 192), 20, Color(gold, 0.55), -1, UiUtil.display())
+		FighterArt.rrect(ci, r, 9, Color(1, 1, 1, 0.06))
+		FighterArt.rrect(ci, Rect2(r.position, Vector2(maxf(18.0, r.size.x * k), r.size.y)), 9, Color(gold, 0.45)))
+	redraws.append(meter)
+	_light(mid, Vector2(0, 220), Color("ffb070"), 0.7, 5.0, 0.15, 0.4)
+	# warm light pouring down through the context, and a horizon glow behind the slab
+	var rays := PuppetMesh.new()
+	for rx: float in [-520.0, -60.0, 420.0]:
+		_ray(rays, Vector2(rx, -980), 90, 160, 520, Color(1.0, 0.8, 0.45, 0.1))
+		_ray(rays, Vector2(rx + 40, -980), 40, 60, 240, Color(1.0, 0.86, 0.6, 0.08))
+	_mesh(mid, rays, sh_ray)
+	var hz := PuppetMesh.new()
+	hz.add_vgrad(Rect2(-2400, -160, 4800, 170), Color(gold, 0.0), Color(gold, 0.13))
+	hz.add_vgrad(Rect2(-2400, 10, 4800, 160), Color(gold, 0.13), Color(gold, 0.0))
+	_mesh(mid, hz).material = _add_mat()
+	_particles(mid, Vector2(0, -300), Vector2(1200, 420), 40, 8.0, Color(1.0, 0.85, 0.55, 0.5), Vector2(4, -10), 0.09)
+	# ---- L3 near: token chips drifting upward
+	var near := _layer(0.6, -70)
+	var toks := ["th", "e ", "lo", "ss", "is", " d", "ow", "n.", "AI", "ok", "en", "re", "as", "on", "ing", "cl"]
+	for i in 16:
+		var chip := Node2D.new()
+		chip.position = Vector2(rng.randf_range(-1700, 1700), rng.randf_range(-900, 300))
+		near.add_child(chip)
+		var word: String = toks[i]
+		var hue := gold if i % 4 == 0 else paper
+		_paint(chip, func(ci: CanvasItem) -> void:
+			FighterArt.rrect(ci, Rect2(-24, -15, 48, 30), 9, Color(hue, 0.12))
+			FighterArt.rrect(ci, Rect2(-24, -15, 48, 3), 2, Color(hue, 0.25))
+			UiUtil.text_c(ci, Vector2(0, 7), word, 18, Color(hue, 0.55), 0, UiUtil.display()))
+		scrollers.append([chip, Vector2(rng.randf_range(-6, 6), -rng.randf_range(16, 34)), Rect2(-1800, -1000, 3600, 1400)])
+	# ---- L4 the stage: a minimal slab drawn as a text box
+	var st := Node2D.new()
+	st.z_index = -5
+	add_child(st)
+	var stage: Stage = battle.stage
+	var main := stage.main
+	var low := stage.lower
+	var bm := PuppetMesh.new()
+	bm.add_vgrad(Rect2(low.position.x, low.position.y, low.size.x, 320), Color("1b1610"), Color(0.08, 0.06, 0.05, 0.0))
+	_mesh(st, bm)
+	_paint(st, func(ci: CanvasItem) -> void:
+		var box := Rect2(main.position, Vector2(main.size.x, main.size.y + 30))
+		FighterArt.rrect(ci, box.grow(4), 16, INK)
+		FighterArt.rrect(ci, box, 14, Color("2a231b"))
+		FighterArt.rrect(ci, Rect2(main.position, Vector2(main.size.x, 24)), 14, Color("3a3126"))
+		ci.draw_rect(Rect2(main.position + Vector2(0, 12), Vector2(main.size.x, 12)), Color("3a3126"))
+		ci.draw_rect(Rect2(main.position + Vector2(0, 24), Vector2(main.size.x, 2)), Color("181410"))
+		for k in 3:
+			ci.draw_circle(main.position + Vector2(24 + k * 20, 12), 6, [Color("ff5f57"), Color("febc2e"), Color("28c840")][k])
+		UiUtil.text_l(ci, main.position + Vector2(96, 18), "context_window.txt", 14, Color(paper, 0.55), -1, UiUtil.bold())
+		UiUtil.text_l(ci, main.position + Vector2(main.size.x - 240, 18), "tokens 200,000", 14, Color(gold, 0.55), -1, UiUtil.bold())
+		UiUtil.text_l(ci, main.position + Vector2(28, 56), "> The last model standing tops the leaderboard.", 17, Color(paper, 0.6), -1, UiUtil.body())
+		UiUtil.text_l(ci, main.position + Vector2(28, 80), "  Remember: everything you do stays in context.", 15, Color(paper, 0.3), -1, UiUtil.body()))
+	var lip_caret := Node2D.new()
+	lip_caret.position = Vector2(main.position.x + 400, 41)
+	st.add_child(lip_caret)
+	_paint(lip_caret, func(ci: CanvasItem) -> void:
+		ci.draw_rect(Rect2(0, -2, 10, 20), gold))
+	blinkers.append([lip_caret, 1.06, 0.5, null])
+	var edge := PuppetMesh.new()
+	_edge(edge, main.position.x + 6, main.end.x - 6, main.position.y, Color("ffd27a"), 0.9)
+	var em := _mesh(st, edge, sh_pulse)
+	(em.material as ShaderMaterial).set_shader_parameter("speed", 0.12)
+	# ---- L5 foreground: big blurred punctuation drifting past
+	var fg := _layer(1.25, 500)
+	var glyphs := ["{", "}", ";", "/", "<", ">"]
+	for i in 6:
+		var g := Node2D.new()
+		g.position = Vector2([-1250.0, 1180.0, -980.0, 1320.0, -1420.0, 1050.0][i], [-700.0, -620.0, 260.0, 180.0, -260.0, -900.0][i])
+		fg.add_child(g)
+		var glyph: String = glyphs[i]
+		_paint(g, func(ci: CanvasItem) -> void:
+			UiUtil.text_c(ci, Vector2.ZERO, glyph, 260, Color(0.06, 0.05, 0.04, 0.85), 0, UiUtil.display()))
+		bobbers.append([g, g.position.y, 18.0, 0.25 + i * 0.04, i * 1.3, 0.0])
